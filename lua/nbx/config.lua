@@ -14,6 +14,8 @@ M.defaults = {
   output = {
     -- Lines of text shown under a cell before the rest is folded away.
     max_lines = 30,
+    -- Wrap long lines at the window width. Wrapped rows count towards max_lines.
+    wrap = true,
   },
   images = {
     -- "auto" enables inline images in terminals known to speak the kitty

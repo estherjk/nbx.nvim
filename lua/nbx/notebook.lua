@@ -1,5 +1,6 @@
 -- A notebook buffer: loading and saving, the cell layout, cell editing
 -- commands and execution.
+local ansi = require("nbx.ansi")
 local config = require("nbx.config")
 local image = require("nbx.image")
 local ipynb = require("nbx.ipynb")
@@ -1071,7 +1072,11 @@ function M.open_output(st)
   if text == "" then
     return notify("This cell has no text output.")
   end
-  local count = select(2, text:gsub("\n", "\n")) + 1
+  -- The split spans the editor and its terminal wraps long lines.
+  local count = 0
+  for _, line in ipairs(vim.split(text, "\n", { plain = true })) do
+    count = count + math.max(1, math.ceil(api.nvim_strwidth(ansi.strip(line)) / vim.o.columns))
+  end
   vim.cmd(("botright %dsplit"):format(math.max(3, math.min(count + 1, math.floor(vim.o.lines / 2)))))
   local buf = api.nvim_create_buf(false, true)
   api.nvim_win_set_buf(0, buf)

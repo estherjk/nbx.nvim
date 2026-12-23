@@ -229,12 +229,84 @@ local function each_output(state, on_text, on_image)
   end
 end
 
+--- Break a row of chunks into rows of at most `width` cells, between words
+--- where possible. Highlights carry over; a space at a break may be dropped.
+---@param chunks table[]
+---@param width integer
+---@return table[][] rows
+local function wrap(chunks, width)
+  local parts = {}
+  for i, chunk in ipairs(chunks) do
+    parts[i] = chunk[1]
+  end
+  local text = table.concat(parts)
+  local plain = not text:find("[^\32-\126]")
+  if plain and #text <= width then
+    return { chunks }
+  end
+
+  -- Byte ranges of the rows. Characters keep their combining marks.
+  local ranges = {}
+  local first, byte, cells = 1, 1, 0
+  local space, space_cells -- just past the last space that follows a word
+  local in_word = false
+  for _, char in ipairs(vim.fn.split(text, [[\zs]])) do
+    local w = char:find("^[\32-\126]$") and 1 or api.nvim_strwidth(char)
+    local skip = false
+    if cells + w > width and byte > first then
+      if char == " " then
+        ranges[#ranges + 1] = { first, byte - 1 }
+        first, cells, skip = byte + 1, 0, true
+      elseif space and cells - space_cells + w <= width then
+        ranges[#ranges + 1] = { first, space - 1 }
+        first, cells = space, cells - space_cells
+      else
+        ranges[#ranges + 1] = { first, byte - 1 }
+        first, cells = byte, 0
+      end
+      space, in_word = nil, cells > 0
+    end
+    byte = byte + #char
+    if not skip then
+      cells = cells + w
+      if char ~= " " then
+        in_word = true
+      elseif in_word then
+        space, space_cells = byte, cells
+      end
+    end
+  end
+  if first <= #text or #ranges == 0 then
+    ranges[#ranges + 1] = { first, #text }
+  end
+
+  local rows = {}
+  local i, offset = 1, 0 -- offset: bytes before chunk i
+  for r, range in ipairs(ranges) do
+    local row = {}
+    while chunks[i] and offset < range[2] do
+      local piece = chunks[i][1]:sub(math.max(range[1] - offset, 1), range[2] - offset)
+      if piece ~= "" then
+        row[#row + 1] = { piece, chunks[i][2] }
+      end
+      if offset + #chunks[i][1] > range[2] then
+        break
+      end
+      offset = offset + #chunks[i][1]
+      i = i + 1
+    end
+    rows[r] = row
+  end
+  return rows
+end
+
 --- Virtual lines for the outputs of one cell.
 ---@param state table cell state
----@param max_cols integer
+---@param max_cols integer cells available to the right of the border
 ---@return table[] virt_lines
 function M.build(state, max_cols)
   local max_lines = config.options.output.max_lines
+  local wrapped = config.options.output.wrap
   local lines, shown, hidden = {}, 0, 0
   local show_images = image.supported()
 
@@ -245,11 +317,17 @@ function M.build(state, max_cols)
       rows[#rows] = nil
     end
     for _, row in ipairs(rows) do
-      if shown < max_lines then
-        local chunks = parser:feed((row:gsub("\t", "    ")))
-        table.insert(chunks, 1, PAD)
-        lines[#lines + 1] = chunks
-        shown = shown + 1
+      if shown < max_lines or wrapped then
+        local chunks = parser:feed((row:gsub("%z", ""):gsub("\t", "    ")))
+        for _, line in ipairs(wrapped and wrap(chunks, max_cols) or { chunks }) do
+          if shown < max_lines then
+            table.insert(line, 1, PAD)
+            lines[#lines + 1] = line
+            shown = shown + 1
+          else
+            hidden = hidden + 1
+          end
+        end
       else
         hidden = hidden + 1
       end
@@ -300,6 +378,10 @@ end
 local function text_width(buf)
   local win = vim.fn.bufwinid(buf)
   if win == -1 then
+    -- Maybe shown in another tab page.
+    win = vim.fn.win_findbuf(buf)[1]
+  end
+  if not win then
     return 80
   end
   local info = vim.fn.getwininfo(win)[1]
@@ -325,8 +407,9 @@ function M.outputs(st)
       drop(buf, state)
     else
       local rebuilt = false
-      if state.dirty or not state.virt then
-        state.virt = M.build(state, width - 4)
+      if state.dirty or not state.virt or state.virt_width ~= width then
+        state.virt = M.build(state, width - vim.fn.strwidth(PAD[1]))
+        state.virt_width = width
         state.dirty = false
         rebuilt = true
       end

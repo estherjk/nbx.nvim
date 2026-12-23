@@ -170,6 +170,7 @@ require("nbx").setup({
   },
   output = {
     max_lines = 30,    -- text lines shown per cell; the rest is one keypress away
+    wrap = true,       -- wrap long lines; wrapped rows count towards max_lines
   },
   images = {
     enabled = "auto",  -- true / false / "auto"

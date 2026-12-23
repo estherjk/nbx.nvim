@@ -226,6 +226,86 @@ describe("rendering", function()
     assert.truthy(lines[31][2][1]:find("70 more lines", 1, true))
   end)
 
+  local function stream(text)
+    return { outputs = { { output_type = "stream", name = "stdout", text = text } } }
+  end
+
+  --- Text of each virtual line, borders checked and removed.
+  local function texts(virt_lines)
+    return vim.tbl_map(function(line)
+      assert.equals("│ ", line[1][1])
+      local text = ""
+      for i = 2, #line do
+        text = text .. line[i][1]
+      end
+      return text
+    end, virt_lines)
+  end
+
+  it("wraps long lines between words", function()
+    local render = require("nbx.render")
+    assert.same({ "one two ", "three four", "five" }, texts(render.build(stream("one two three four five\n"), 10)))
+    assert.same({ "aaaaaaaaaa", "aaaaa" }, texts(render.build(stream(("a"):rep(15)), 10)))
+    assert.same({ "    aaaaaa", "aaaa" }, texts(render.build(stream("    " .. ("a"):rep(10)), 10)))
+    assert.same({ "a", "", "b" }, texts(render.build(stream("a\n\nb"), 10)))
+  end)
+
+  it("wraps by display width and keeps colours", function()
+    local render = require("nbx.render")
+    assert.same({ "日本語日本", "語" }, texts(render.build(stream("日本語日本語"), 11)))
+    local accented = ("e\204\129"):rep(12)
+    assert.same({ ("e\204\129"):rep(10), ("e\204\129"):rep(2) }, texts(render.build(stream(accented), 10)))
+    local lines = render.build(stream("ab\27[31m" .. ("c"):rep(12) .. "\27[0mde"), 10)
+    assert.same({ "abcccccccc", "ccccde" }, texts(lines))
+    assert.same(lines[1][3][2], lines[2][2][2])
+    assert.equals("NbxOutput", lines[2][3][2])
+  end)
+
+  it("counts wrapped rows towards max_lines", function()
+    local lines = texts(require("nbx.render").build(stream(("a"):rep(10 * 35) .. "\nlast\n"), 10))
+    assert.equals(31, #lines)
+    assert.truthy(lines[31]:find("6 more lines", 1, true))
+  end)
+
+  it("leaves long lines alone when wrap is off", function()
+    local output = require("nbx.config").options.output
+    output.wrap = false
+    local ok, lines = pcall(require("nbx.render").build, stream(("a"):rep(500)), 10)
+    output.wrap = true
+    assert.is_true(ok)
+    assert.same({ ("a"):rep(500) }, texts(lines))
+  end)
+
+  it("wraps again when the window width changes", function()
+    local _, st = h.open()
+    local render = require("nbx.render")
+    local state = st.layout[2].state
+    state.outputs = stream(("a"):rep(500)).outputs
+    state.dirty = true
+    render.outputs(st)
+    local before = #state.virt
+    assert.is_true(before > 1)
+    vim.cmd("vsplit | enew | wincmd p")
+    -- Headless Neovim may not fire WinResized on its own.
+    vim.cmd("doautocmd WinResized")
+    vim.wait(1000, function()
+      return #state.virt > before
+    end)
+    local after = #state.virt
+    vim.cmd("only")
+    assert.is_true(after > before)
+  end)
+
+  it("sizes the output split for wrapped lines", function()
+    local _, st = h.open()
+    st.layout[2].state.outputs = stream(("a"):rep(vim.o.columns * 4)).outputs
+    vim.api.nvim_win_set_cursor(0, { st.layout[2].start + 1, 0 })
+    require("nbx.notebook").open_output(st)
+    local height = vim.api.nvim_win_get_height(0)
+    vim.cmd("close")
+    assert.equals(5, height)
+  end)
+
   it("resolves carriage returns and colours", function()
     local ansi = require("nbx.ansi")
     assert.same({ "50%", "100%", "" }, ansi.lines("10%\r50%\n100%\r\n"))
