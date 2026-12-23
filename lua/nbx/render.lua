@@ -229,12 +229,19 @@ local function each_output(state, on_text, on_image)
   end
 end
 
+--- Rows a text fills at `width` cells. Ignores word breaks, so it may be low.
+local function estimate_rows(text, width)
+  return math.max(1, math.ceil(api.nvim_strwidth(text) / width))
+end
+
 --- Break a row of chunks into rows of at most `width` cells, between words
 --- where possible. Highlights carry over; a space at a break may be dropped.
 ---@param chunks table[]
 ---@param width integer
+---@param limit integer stop after this many rows
 ---@return table[][] rows
-local function wrap(chunks, width)
+---@return integer rest estimated number of rows left out
+local function wrap(chunks, width, limit)
   local parts = {}
   for i, chunk in ipairs(chunks) do
     parts[i] = chunk[1]
@@ -242,7 +249,15 @@ local function wrap(chunks, width)
   local text = table.concat(parts)
   local plain = not text:find("[^\32-\126]")
   if plain and #text <= width then
-    return { chunks }
+    return { chunks }, 0
+  end
+
+  -- Only look at as much text as the rows can hold, with room for wide
+  -- characters and combining marks.
+  local head = text
+  local max_bytes = limit * width * 16
+  if #text > max_bytes then
+    head = text:sub(1, max_bytes + vim.str_utf_start(text, max_bytes + 1))
   end
 
   -- Byte ranges of the rows. Characters keep their combining marks.
@@ -250,7 +265,7 @@ local function wrap(chunks, width)
   local first, byte, cells = 1, 1, 0
   local space, space_cells -- just past the last space that follows a word
   local in_word = false
-  for _, char in ipairs(vim.fn.split(text, [[\zs]])) do
+  for _, char in ipairs(vim.fn.split(head, [[\zs]])) do
     local w = char:find("^[\32-\126]$") and 1 or api.nvim_strwidth(char)
     local skip = false
     if cells + w > width and byte > first then
@@ -264,6 +279,9 @@ local function wrap(chunks, width)
         ranges[#ranges + 1] = { first, byte - 1 }
         first, cells = byte, 0
       end
+      if #ranges == limit then
+        break
+      end
       space, in_word = nil, cells > 0
     end
     byte = byte + #char
@@ -276,9 +294,13 @@ local function wrap(chunks, width)
       end
     end
   end
-  if first <= #text or #ranges == 0 then
-    ranges[#ranges + 1] = { first, #text }
+  if #ranges < limit then
+    if first <= #head or #ranges == 0 then
+      ranges[#ranges + 1] = { first, #head }
+    end
+    first = #head + 1
   end
+  local rest = first <= #text and estimate_rows(text:sub(first), width) or 0
 
   local rows = {}
   local i, offset = 1, 0 -- offset: bytes before chunk i
@@ -297,7 +319,7 @@ local function wrap(chunks, width)
     end
     rows[r] = row
   end
-  return rows
+  return rows, rest
 end
 
 --- Virtual lines for the outputs of one cell.
@@ -308,6 +330,7 @@ function M.build(state, max_cols)
   local max_lines = config.options.output.max_lines
   local wrapped = config.options.output.wrap
   local lines, shown, hidden = {}, 0, 0
+  local estimated = false
   local show_images = image.supported()
 
   each_output(state, function(text, hl)
@@ -317,20 +340,23 @@ function M.build(state, max_cols)
       rows[#rows] = nil
     end
     for _, row in ipairs(rows) do
-      if shown < max_lines or wrapped then
+      local rest = 0
+      if shown < max_lines then
         local chunks = parser:feed((row:gsub("%z", ""):gsub("\t", "    ")))
-        for _, line in ipairs(wrapped and wrap(chunks, max_cols) or { chunks }) do
-          if shown < max_lines then
-            table.insert(line, 1, PAD)
-            lines[#lines + 1] = line
-            shown = shown + 1
-          else
-            hidden = hidden + 1
-          end
+        local fitted = { chunks }
+        if wrapped then
+          fitted, rest = wrap(chunks, max_cols, max_lines - shown)
+        end
+        for _, line in ipairs(fitted) do
+          table.insert(line, 1, PAD)
+          lines[#lines + 1] = line
+          shown = shown + 1
         end
       else
-        hidden = hidden + 1
+        rest = wrapped and #row > max_cols and estimate_rows(ansi.strip(row), max_cols) or 1
       end
+      hidden = hidden + rest
+      estimated = estimated or rest > 1
     end
   end, function(output, mime, data)
     if not show_images then
@@ -350,7 +376,11 @@ function M.build(state, max_cols)
     lines[#lines + 1] = {
       PAD,
       {
-        ("… %d more line%s (open the full output to see them)"):format(hidden, hidden == 1 and "" or "s"),
+        ("… %s%d more line%s (open the full output to see them)"):format(
+          estimated and "about " or "",
+          hidden,
+          hidden == 1 and "" or "s"
+        ),
         "NbxOutputMore",
       },
     }

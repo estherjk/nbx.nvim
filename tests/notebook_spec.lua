@@ -264,7 +264,21 @@ describe("rendering", function()
   it("counts wrapped rows towards max_lines", function()
     local lines = texts(require("nbx.render").build(stream(("a"):rep(10 * 35) .. "\nlast\n"), 10))
     assert.equals(31, #lines)
-    assert.truthy(lines[31]:find("6 more lines", 1, true))
+    assert.truthy(lines[31]:find("about 6 more lines", 1, true))
+  end)
+
+  it("does not split text past max_lines", function()
+    local split, bytes = vim.fn.split, 0
+    vim.fn.split = function(text, ...)
+      bytes = bytes + #text
+      return split(text, ...)
+    end
+    local text = ("日本 "):rep(100000) .. "\n" .. ("日本 "):rep(100000)
+    local ok, lines = pcall(require("nbx.render").build, stream(text), 10)
+    vim.fn.split = split
+    assert.is_true(ok)
+    assert.equals(31, #lines)
+    assert.is_true(bytes < 10000)
   end)
 
   it("leaves long lines alone when wrap is off", function()
