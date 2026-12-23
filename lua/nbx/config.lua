@@ -16,6 +16,8 @@ M.defaults = {
     max_lines = 30,
     -- Wrap long lines at the window width. Wrapped rows count towards max_lines.
     wrap = true,
+    -- Blank rows below every cell, and between a cell and its output.
+    padding = 1,
   },
   images = {
     -- "auto" enables inline images in terminals known to speak the kitty

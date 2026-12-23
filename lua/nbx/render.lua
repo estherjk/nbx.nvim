@@ -418,6 +418,18 @@ local function text_width(buf)
   return math.max(20, info.width - info.textoff)
 end
 
+--- Put blank rows below a cell, and above its output lines if there are any.
+local function pad(lines)
+  local has_output = #lines > 0
+  for _ = 1, config.options.output.padding do
+    if has_output then
+      table.insert(lines, 1, { { "" } })
+    end
+    lines[#lines + 1] = { { "" } }
+  end
+  return lines
+end
+
 local function drop(buf, state)
   if state.out_mark then
     pcall(api.nvim_buf_del_extmark, buf, M.ns_out, state.out_mark)
@@ -425,7 +437,7 @@ local function drop(buf, state)
   end
 end
 
---- Place the outputs of every cell under its last line.
+--- Place the outputs and padding of every cell under its last line.
 function M.outputs(st)
   local buf = st.buf
   local width = text_width(buf)
@@ -433,28 +445,26 @@ function M.outputs(st)
   for _, cell in ipairs(st.layout) do
     local state = cell.state
     seen[state] = true
-    if cell.type ~= "code" then
+    local rebuilt = false
+    if state.dirty or not state.virt or state.virt_width ~= width or state.virt_type ~= cell.type then
+      local lines = cell.type == "code" and M.build(state, width - vim.fn.strwidth(PAD[1])) or {}
+      state.virt = pad(lines)
+      state.virt_width = width
+      state.virt_type = cell.type
+      state.dirty = false
+      rebuilt = true
+    end
+    if #state.virt == 0 then
       drop(buf, state)
     else
-      local rebuilt = false
-      if state.dirty or not state.virt or state.virt_width ~= width then
-        state.virt = M.build(state, width - vim.fn.strwidth(PAD[1]))
-        state.virt_width = width
-        state.dirty = false
-        rebuilt = true
-      end
-      if #state.virt == 0 then
-        drop(buf, state)
-      else
-        local pos = state.out_mark and api.nvim_buf_get_extmark_by_id(buf, M.ns_out, state.out_mark, {})
-        if rebuilt or not pos or pos[1] ~= cell.stop then
-          local row = math.max(cell.stop, 0)
-          state.out_mark = api.nvim_buf_set_extmark(buf, M.ns_out, row, 0, {
-            id = state.out_mark,
-            virt_lines = state.virt,
-            virt_lines_overflow = has_overflow and "scroll" or nil,
-          })
-        end
+      local pos = state.out_mark and api.nvim_buf_get_extmark_by_id(buf, M.ns_out, state.out_mark, {})
+      if rebuilt or not pos or pos[1] ~= cell.stop then
+        local row = math.max(cell.stop, 0)
+        state.out_mark = api.nvim_buf_set_extmark(buf, M.ns_out, row, 0, {
+          id = state.out_mark,
+          virt_lines = state.virt,
+          virt_lines_overflow = has_overflow and "scroll" or nil,
+        })
       end
     end
   end

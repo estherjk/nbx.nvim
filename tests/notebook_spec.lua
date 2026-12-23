@@ -200,18 +200,41 @@ describe("rendering", function()
     local _, st = h.open()
     local render = require("nbx.render")
     local marks = vim.api.nvim_buf_get_extmarks(0, render.ns_out, 0, -1, { details = true })
-    assert.equals(3, #marks)
-    assert.equals(8, marks[1][2]) -- last line of the `import math` cell
+    assert.equals(#st.layout, #marks) -- cells without output are padded too
+    assert.equals(8, marks[2][2]) -- last line of the `import math` cell
     local text = {}
-    for _, line in ipairs(marks[1][4].virt_lines) do
+    for _, line in ipairs(marks[2][4].virt_lines) do
       local row = {}
       for _, chunk in ipairs(line) do
         row[#row + 1] = chunk[1]
       end
       text[#text + 1] = table.concat(row)
     end
-    assert.same({ "│ hi", "│ 3.141592653589793" }, text)
+    assert.same({ "", "│ hi", "│ 3.141592653589793", "" }, text)
     assert.equals("hi\n3.141592653589793", render.plain(st.layout[2].state))
+  end)
+
+  it("pads cells by the configured number of rows", function()
+    local _, st = h.open()
+    local render = require("nbx.render")
+    local output = require("nbx.config").options.output
+    local state = st.layout[2].state
+    local function rows(padding)
+      output.padding = padding
+      state.dirty = true
+      render.outputs(st)
+      return #state.virt
+    end
+    local none, two = rows(0), rows(2)
+    state.outputs = {}
+    local empty, off = rows(2), rows(0)
+    local markdown = #st.layout[1].state.virt
+    rows(1)
+    assert.equals(2, none)
+    assert.equals(6, two)
+    assert.equals(2, empty)
+    assert.equals(0, off)
+    assert.equals(1, markdown)
   end)
 
   it("folds long output", function()

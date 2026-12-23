@@ -89,6 +89,7 @@ Calling setup is optional. Defaults: >lua
     output = {
       max_lines = 30,     -- text lines shown under a cell
       wrap = true,        -- wrap long lines (each row counts to max_lines)
+      padding = 1,        -- blank rows after each cell and above its output
     },
     images = {
       enabled = "auto",   -- true, false or "auto"
