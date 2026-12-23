@@ -1,6 +1,6 @@
 -- Rex actions for nbx.nvim.
 --
--- Adds notebook commands (restart kernel, interrupt, run all, ...) to Rex's
+-- Adds the notebook commands (run, edit cells, control the kernel) to Rex's
 -- command palette and lets you bind keys to them. Each action talks to the
 -- Neovim running in the focused pane through the `nbx` CLI.
 --
@@ -8,6 +8,7 @@
 --
 --   local nbx = dofile(os.getenv("HOME") .. "/.local/share/nvim/lazy/nbx.nvim/rex/nbx.lua")
 --   nbx.setup{
+--     prefix = "ctrl+alt+n", -- then a, d, shift+m, ... as after <localleader>
 --     keys = {
 --       ["ctrl+alt+r"] = "restart",
 --       ["ctrl+alt+i"] = "interrupt",
@@ -19,21 +20,42 @@ local M = {}
 
 local here = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*)/[^/]*$")
 
+-- { action, title, key }. The key follows `prefix` and mirrors the
+-- <localleader> mapping in lua/nbx/config.lua.
 M.actions = {
-  { "restart", "Restart Kernel" },
+  { "restart", "Restart Kernel", "shift+r" },
   { "restart_run_all", "Restart Kernel and Run All Cells" },
-  { "interrupt", "Interrupt Kernel" },
-  { "run_all", "Run All Cells" },
-  { "run", "Run Cell" },
-  { "clear_all", "Clear All Outputs" },
-  { "kernel", "Select Kernel…" },
-  { "log", "Show Kernel Log" },
+  { "interrupt", "Interrupt Kernel", "i" },
+  { "run_all", "Run All Cells", "r>a" },
+  { "run", "Run Cell", "r>r" },
+  { "run_and_next", "Run Cell and Move to Next" },
+  { "run_above", "Run Cells Above", "r>k" },
+  { "run_below", "Run This Cell and Those Below", "r>j" },
+  { "add_below", "Add Code Cell Below", "a" },
+  { "add_above", "Add Code Cell Above", "shift+a" },
+  { "add_markdown", "Add Markdown Cell Below", "shift+m" },
+  { "toggle_type", "Toggle Cell Between Code and Markdown", "m" },
+  { "delete", "Delete Cell", "d" },
+  { "move_down", "Move Cell Down", "shift+j" },
+  { "move_up", "Move Cell Up", "shift+k" },
+  { "split", "Split Cell at Cursor", "s" },
+  { "merge", "Merge with Cell Below", "j" },
+  { "next_cell", "Next Cell" },
+  { "prev_cell", "Previous Cell" },
+  { "open_output", "Open Full Cell Output", "o" },
+  { "clear", "Clear Cell Output", "c" },
+  { "clear_all", "Clear All Outputs", "shift+c" },
+  { "kernel", "Select Kernel…", "k" },
+  { "log", "Show Kernel Log", "l" },
   { "shutdown", "Shut Down Kernel" },
+  { "redraw", "Redraw Outputs and Images" },
   { "status", "Kernel Status" },
 }
 
----@param opts? { bin?: string, keys?: table<string, string>, path?: string }
+---@param opts? { bin?: string, prefix?: string, keys?: table<string, string>, path?: string }
 ---  bin   path to the `nbx` script (default: ../bin/nbx next to this file)
+---  prefix  key that starts a sequence for each action, e.g. "ctrl+alt+n" makes
+---        ctrl+alt+n>a add a cell (default: none)
 ---  keys  map of Rex key -> action name, e.g. { ["ctrl+alt+r"] = "restart" }
 ---  path  PATH used to find `nvim`, if Rex's own environment lacks it
 function M.setup(opts)
@@ -82,6 +104,15 @@ function M.setup(opts)
     })
   end
 
+  if opts.prefix then
+    for _, spec in ipairs(M.actions) do
+      if spec[3] then
+        rex.bind(opts.prefix .. ">" .. spec[3], "nbx_" .. spec[1])
+      end
+    end
+  end
+
+  -- After the prefix bindings: the newest binding for a key wins.
   for key, name in pairs(opts.keys or {}) do
     name = name:gsub("-", "_")
     if not known[name] then

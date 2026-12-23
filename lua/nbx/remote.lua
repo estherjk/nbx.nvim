@@ -8,6 +8,20 @@ local M = {}
 
 local registered
 
+-- Actions on the whole notebook or its kernel. The rest act on the cell under
+-- the cursor, so they need the notebook's window.
+local global = {
+  run_all = true,
+  clear_all = true,
+  interrupt = true,
+  restart = true,
+  restart_run_all = true,
+  shutdown = true,
+  kernel = true,
+  log = true,
+  redraw = true,
+}
+
 local function dir()
   return (vim.env.XDG_STATE_HOME or (vim.env.HOME .. "/.local/state")) .. "/nbx/servers"
 end
@@ -62,10 +76,26 @@ function M.call(name)
   end
   -- Reply first, act afterwards: actions may prompt or take a while.
   local nbx = require("nbx")
-  if not nbx.actions()[(name:gsub("-", "_"))] then
+  local action = name:gsub("-", "_")
+  if not nbx.actions()[action] then
     return "error: unknown action: " .. name
   end
+  local win
+  if not global[action] then
+    win = vim.api.nvim_get_current_buf() == buf and vim.api.nvim_get_current_win() or vim.fn.bufwinid(buf)
+    if win == -1 then
+      return "error: " .. file .. " is not visible in the current tab"
+    end
+  end
   vim.schedule(function()
+    if win then
+      if not vim.api.nvim_win_is_valid(win) then
+        return
+      end
+      vim.api.nvim_set_current_win(win)
+      -- Same as the mappings: leave insert mode first.
+      vim.cmd.stopinsert()
+    end
     nbx.run(name, buf)
   end)
   return "ok: " .. name .. " (" .. file .. ")"

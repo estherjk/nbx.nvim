@@ -3,9 +3,9 @@
 Jupyter notebooks in Neovim, without the browser. Open an `.ipynb` file, edit
 cells, run them, and see the output (plots included) under each cell.
 
-The name is "notebook" + [Rex](https://www.superlogical.com/rex): kernel
-controls are also exposed as Rex actions, so you can restart or interrupt a
-kernel from Rex's command palette or a Rex shortcut. Rex is optional; the
+The name is "notebook" + [Rex](https://www.superlogical.com/rex): notebook
+commands are also exposed as Rex actions, so you can run cells, edit them or
+restart a kernel from Rex's command palette or a Rex shortcut. Rex is optional; the
 plugin works in any terminal.
 
 https://github.com/user-attachments/assets/08108fea-8a8f-4cb5-bedd-4b908be2b226
@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/08108fea-8a8f-4cb5-bedd-4b908be2b226
 - **Kernels without setup.** Uses the project's `.venv` or uv project, offers
   to install `ipykernel` if it is missing, and can fall back to a temporary
   environment through `uv`. Installed kernelspecs work too.
-- **Rex actions** for restart, interrupt, run all, kernel picker and kernel log.
+- **Rex actions** for every notebook command, in the command palette and on keys.
 
 Scope: Python kernels, local only. No ipywidgets, no remote Jupyter servers.
 
@@ -129,6 +129,7 @@ Add to `~/.config/rex/init.lua`, then run `rex config reload`:
 ```lua
 local nbx = dofile(os.getenv("HOME") .. "/.local/share/nvim/lazy/nbx.nvim/rex/nbx.lua")
 nbx.setup({
+  prefix = "ctrl+alt+n",
   keys = {
     ["ctrl+alt+r"] = "restart",
     ["ctrl+alt+shift+r"] = "restart_run_all",
@@ -139,10 +140,14 @@ nbx.setup({
 })
 ```
 
-This adds "Notebook: …" actions to the command palette: restart, restart and
-run all, interrupt, run all, run cell, clear all outputs, select kernel, show
-kernel log, shut down, status. They act on the Neovim in the focused pane. The
-kernel log opens in a Rex split below the editor.
+This adds a "Notebook: …" action to the command palette for every notebook
+command. They act on the Neovim in the focused pane. The kernel log opens in a
+Rex split below the editor.
+
+`prefix` (off by default) binds key sequences that match the default
+`<localleader>` mappings: with the value above, `ctrl+alt+n` then `a` adds a
+code cell below, `shift+m` adds a markdown cell, and `r` `a` runs all cells.
+Use `keys` to bind any action to a key of its own.
 
 The same actions work from a shell through `bin/nbx`:
 

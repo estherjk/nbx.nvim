@@ -133,11 +133,16 @@ In `~/.config/rex/init.lua`: >lua
 
   local nbx = dofile("/path/to/nbx.nvim/rex/nbx.lua")
   nbx.setup({
+    prefix = "ctrl+alt+n",
     keys = { ["ctrl+alt+r"] = "restart", ["ctrl+alt+i"] = "interrupt" },
   })
 <
-Options: `keys` (Rex key -> action), `bin` (path to the nbx script), `path`
-(PATH for the script, if needed).
+Every notebook action appears in the command palette as "Notebook: ...".
+
+Options: `prefix` (key that starts a sequence for each default <localleader>
+mapping, so `ctrl+alt+n` then `a` adds a cell; off by default), `keys` (Rex
+key -> action), `bin` (path to the nbx script), `path` (PATH for the script,
+if needed).
 
 `bin/nbx ACTION [--block ID] [--server ADDRESS]` runs an action from a shell.
 It finds Neovim through files in `$XDG_STATE_HOME/nbx/servers`, written when
