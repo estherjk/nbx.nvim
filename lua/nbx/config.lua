@@ -28,6 +28,9 @@ M.defaults = {
     enabled = "auto",
     max_width = 120, -- columns
     max_height = 50, -- rows
+    -- Download https:// images linked in markdown cells, with curl. Off, as
+    -- opening a notebook then tells the servers it names that you did.
+    remote = false,
   },
   -- LaTeX math in Markdown and LaTeX outputs.
   math = {

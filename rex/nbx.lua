@@ -51,6 +51,7 @@ M.actions = {
   { "shutdown", "Shut Down Kernel" },
   { "redraw", "Redraw Outputs and Images" },
   { "toggle_wrap", "Toggle Line Wrapping", "w" },
+  { "toggle_remote_images", "Toggle Images from the Web" },
   { "status", "Kernel Status" },
 }
 

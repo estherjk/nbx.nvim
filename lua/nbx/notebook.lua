@@ -1136,9 +1136,29 @@ function M.toggle_wrap(st)
   window_options(st.buf)
 end
 
+--- Allow or stop images from the web in this notebook only.
+function M.toggle_remote_images(st)
+  local on = not render.remote_images(st)
+  st.remote_images = on
+  if on then
+    image.retry_remote()
+  end
+  M.sync(st)
+  if not on then
+    notify("Images from the web are off for this notebook.")
+  elseif not image.supported() then
+    notify("Images from the web are on for this notebook, but inline images are off here. See :checkhealth nbx.")
+  elseif vim.fn.executable("curl") == 0 then
+    notify("Images from the web need curl, which was not found.")
+  else
+    notify("Images from the web are on for this notebook.")
+  end
+end
+
 --- Send images to the terminal again and redraw every output.
 function M.redraw(st)
   image.reset_cell_size()
+  image.retry_remote()
   require("nbx.math").reset()
   image.retransmit()
   for _, state in pairs(st.cells) do

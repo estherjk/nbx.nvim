@@ -21,6 +21,7 @@ local global = {
   log = true,
   redraw = true,
   toggle_wrap = true,
+  toggle_remote_images = true,
 }
 
 local function dir()

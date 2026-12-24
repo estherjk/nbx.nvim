@@ -44,6 +44,7 @@ Actions:
   interrupt, restart, restart_run_all, shutdown, kernel, log
   next_cell, prev_cell
   toggle_wrap             soft-wrap this notebook's lines, or stop
+  toggle_remote_images    show images from the web in this notebook, or stop
   redraw                  send images to the terminal again and redraw
   status
 
@@ -102,6 +103,7 @@ Calling setup is optional. Defaults: >lua
       enabled = "auto",   -- true, false or "auto"
       max_width = 120,    -- columns
       max_height = 50,    -- rows
+      remote = false,     -- true downloads https:// images in markdown cells
     },
     math = {
       enabled = true,     -- false shows LaTeX source
@@ -146,9 +148,18 @@ Where inline images work, `![alt](path)` in a markdown cell shows the image
 below that line, within `images.max_width` and `images.max_height`. Paths are
 relative to the notebook; write `%20` or `<my file.png>` for spaces.
 
-Only local PNG, JPEG, GIF and WebP files up to 20 MB are shown (all but PNG need
-ImageMagick). Web addresses are never fetched. A file that changed on disk is
-picked up at the next edit or `:Nbx redraw`.
+Only PNG, JPEG, GIF and WebP images up to 20 MB are shown (all but PNG need
+ImageMagick). A file that changed on disk is picked up at the next edit or
+`:Nbx redraw`.
+
+Images on the web are fetched only with `images.remote = true`, as opening a
+notebook then tells the servers it names that you did. This needs `curl`, and
+covers `https://` addresses only, also after redirects. An image is downloaded
+once, in the background, and kept in memory while a link to it exists.
+`:Nbx redraw` tries failed downloads again.
+
+`:Nbx toggle_remote_images` turns them on or off for the current notebook only,
+until it is closed.
 
 ==============================================================================
 MATH                                                                *nbx-math*

@@ -64,6 +64,14 @@ function M.check()
     health.info("ImageMagick not found: only PNG outputs are shown inline, and math as text")
   end
 
+  if not require("nbx.config").options.images.remote then
+    health.info("remote images are off (images.remote = false)")
+  elseif vim.fn.executable("curl") == 1 then
+    health.ok("curl found (remote images)")
+  else
+    health.warn("curl not found: remote images are not shown")
+  end
+
   local math_worker = require("nbx.math")
   local options = require("nbx.config").options.math
   if not options.enabled then

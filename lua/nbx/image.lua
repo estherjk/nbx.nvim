@@ -26,10 +26,20 @@ local next_id = 0x6e0000 + (vim.uv.os_getpid() % 0x4000) * 4
 local free_ids = {}
 -- owner -> name -> image, or false if it could not be converted
 local cache = setmetatable({}, { __mode = "k" })
--- owner -> path -> { key, png, width, height }; png is false if unusable
+-- owner -> path or URL -> { key, png, width, height }; png is false if unusable.
+-- Entries of URLs are shared with the table below, and have no key.
 local files = setmetatable({}, { __mode = "k" })
+-- URL -> entry, for as long as an owner or a download holds on to it. Until it
+-- is loaded, an entry has {waiting = {owner -> callback}}.
+local remote = setmetatable({}, { __mode = "v" })
 -- Larger files are not worth pushing through the terminal.
 local MAX_FILE = 20 * 1024 * 1024
+-- Downloads at the same time; the rest wait in line.
+local MAX_DOWNLOADS = 4
+-- Milliseconds a link has to stay before it is fetched, so that a URL being
+-- typed is not requested at every keystroke.
+local FETCH_DELAY = 500
+local queue, active = {}, 0
 local cell_size
 
 local function write(data)
@@ -261,6 +271,26 @@ local function sniff(bytes)
   end
 end
 
+--- @return string? png base64
+local function decode_image(bytes)
+  local ext = #bytes <= MAX_FILE and sniff(bytes)
+  if not ext then
+    return nil
+  end
+  return ext == "png" and vim.base64.encode(bytes) or to_png(bytes, ext)
+end
+
+--- Set the image of an entry, or false if there is none to show.
+local function fill(entry, png)
+  entry.png = png or false
+  if entry.png then
+    entry.width, entry.height = png_size(entry.png)
+    if not entry.width or entry.width == 0 or entry.height == 0 then
+      entry.png = false
+    end
+  end
+end
+
 local function read_image(path, size)
   -- Checked before opening: reading a pipe or device could block.
   if size > MAX_FILE then
@@ -272,16 +302,23 @@ local function read_image(path, size)
   end
   -- The size may be wrong (/proc) or out of date, so limit the read as well.
   local head = f:read(12) or ""
-  local ext = sniff(head)
-  local bytes = ext and head .. (f:read(MAX_FILE) or "")
+  local bytes = sniff(head) and head .. (f:read(MAX_FILE) or "")
   f:close()
-  if not bytes or #bytes > MAX_FILE then
+  return bytes and decode_image(bytes)
+end
+
+--- Place the image of an entry, or free the old one if it has none.
+local function show(owner, name, entry, max_cols)
+  if not entry.png then
+    -- It may have been fine before it changed.
+    local images = cache[owner]
+    if images and images[name] then
+      release(images[name])
+      images[name] = nil
+    end
     return nil
   end
-  if ext == "png" then
-    return vim.base64.encode(bytes)
-  end
-  return to_png(bytes, ext)
+  return M.place(owner, name, entry.png, fit(entry.width, entry.height, max_cols))
 end
 
 --- Place an image file. It is read again only when it changes on disk.
@@ -298,25 +335,138 @@ function M.file(owner, path, max_cols)
   local key = ("%d.%d.%d"):format(stat.mtime.sec, stat.mtime.nsec, stat.size)
   local entry = files[owner][path]
   if not entry or entry.key ~= key then
-    entry = { key = key, png = read_image(path, stat.size) or false }
-    if entry.png then
-      entry.width, entry.height = png_size(entry.png)
-      if not entry.width or entry.width == 0 or entry.height == 0 then
-        entry.png = false
-      end
-    end
+    entry = { key = key }
+    fill(entry, read_image(path, stat.size))
     files[owner][path] = entry
   end
-  if not entry.png then
-    -- It may have been fine before it changed.
-    local images = cache[owner]
-    if images and images[path] then
-      release(images[path])
-      images[path] = nil
+  return show(owner, path, entry, max_cols)
+end
+
+--- Download a URL. The callback runs on the main loop.
+---@param url string
+---@param callback fun(bytes: string?)
+local function download(url, callback)
+  local chunks, size = {}, 0
+  local process
+  local ok
+  ok, process = pcall(vim.system, {
+    "curl",
+    "-q", -- no ~/.curlrc, which could add credentials
+    "--silent",
+    "--fail",
+    "--location",
+    "--globoff",
+    -- Also for redirects: plain http would reach services on this machine and
+    -- the local network.
+    "--proto",
+    "=https",
+    "--proto-redir",
+    "=https",
+    "--max-redirs",
+    "5",
+    "--connect-timeout",
+    "10",
+    "--max-time",
+    "30",
+    "--max-filesize",
+    tostring(MAX_FILE),
+    "--url",
+    url,
+  }, {
+    text = false,
+    stdout = function(_, data)
+      if not data or size > MAX_FILE then
+        return
+      end
+      size = size + #data
+      chunks[#chunks + 1] = data
+      -- Older versions of curl only check a size that the server announces.
+      if size > MAX_FILE then
+        chunks = {}
+        process:kill("sigterm")
+      end
+    end,
+  }, function(result)
+    vim.schedule(function()
+      callback(result.code == 0 and size <= MAX_FILE and table.concat(chunks) or nil)
+    end)
+  end)
+  if not ok then
+    vim.schedule(callback)
+  end
+end
+
+local function next_download()
+  while active < MAX_DOWNLOADS and #queue > 0 do
+    local item = table.remove(queue, 1)
+    local url, entry = item.url, item.entry
+    if next(entry.waiting) == nil then
+      -- The link is gone. If it comes back, it starts over.
+      remote[url] = nil
+    else
+      active = active + 1
+      download(url, function(bytes)
+        active = active - 1
+        local ok, png = pcall(decode_image, bytes or "")
+        fill(entry, ok and png)
+        local waiting = entry.waiting
+        entry.waiting = nil
+        for _, on_ready in pairs(waiting) do
+          on_ready()
+        end
+        next_download()
+      end)
     end
+  end
+end
+
+--- Place an image from the web. It is downloaded once, in the background, and
+--- kept while a link to it exists.
+---@param owner table
+---@param url string https only
+---@param max_cols? integer
+---@param on_ready fun() called when a download has ended, to try again
+---@return {id: integer, cols: integer, rows: integer, hl: string}? image nil if it cannot be shown (yet)
+function M.remote(owner, url, max_cols, on_ready)
+  files[owner] = files[owner] or {}
+  local entry = files[owner][url] or remote[url]
+  if not entry then
+    entry = { waiting = {} }
+    remote[url] = entry
+    vim.defer_fn(function()
+      queue[#queue + 1] = { url = url, entry = entry }
+      next_download()
+    end, FETCH_DELAY)
+  end
+  files[owner][url] = entry
+  if entry.waiting then
+    entry.waiting[owner] = on_ready
     return nil
   end
-  return M.place(owner, path, entry.png, fit(entry.width, entry.height, max_cols))
+  return show(owner, url, entry, max_cols)
+end
+
+--- Forget failed downloads, so that they are tried again.
+function M.retry_remote()
+  for url, entry in pairs(remote) do
+    if entry.png == false then
+      remote[url] = nil
+      for _, entries in pairs(files) do
+        if entries[url] == entry then
+          entries[url] = nil
+        end
+      end
+    end
+  end
+end
+
+--- Drop an entry of an owner, who no longer waits for it either.
+local function forget(owner, name)
+  local entry = files[owner][name]
+  if entry.waiting then
+    entry.waiting[owner] = nil
+  end
+  files[owner][name] = nil
 end
 
 --- Shrink a size in cells to what fits. Taller images than fit() allows are
@@ -352,6 +502,9 @@ function M.free(owner)
     release(image)
   end
   cache[owner] = nil
+  for name in pairs(files[owner] or {}) do
+    forget(owner, name)
+  end
   files[owner] = nil
 end
 
@@ -365,9 +518,9 @@ function M.keep(owner, used)
       cache[owner][name] = nil
     end
   end
-  for path in pairs(files[owner] or {}) do
-    if not used[path] then
-      files[owner][path] = nil
+  for name in pairs(files[owner] or {}) do
+    if not used[name] then
+      forget(owner, name)
     end
   end
 end

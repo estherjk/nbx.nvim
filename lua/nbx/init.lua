@@ -80,6 +80,7 @@ local function action_list()
     { "log", "Show kernel log", nb.show_log },
     { "redraw", "Redraw outputs and images", nb.redraw },
     { "toggle_wrap", "Toggle line wrapping", nb.toggle_wrap },
+    { "toggle_remote_images", "Toggle images from the web", nb.toggle_remote_images },
     {
       "next_cell",
       "Next cell",

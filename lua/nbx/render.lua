@@ -100,16 +100,34 @@ local INLINE = {
   { "()%[[^%]]+%]%([^)]+%)()", "NbxMdLink" },
 }
 
---- The local file an image link points to. Notebooks are not trusted, so
---- nothing that could reach the network is accepted.
+--- Whether a notebook may show images from the web.
+---@return boolean
+function M.remote_images(st)
+  if st.remote_images ~= nil then
+    return st.remote_images
+  end
+  return config.options.images.remote
+end
+
+--- What an image link points to: a local file, or a web address if the user
+--- allows those. Notebooks are not trusted, so nothing else that could reach the
+--- network is accepted.
 ---@param target string what is between the parentheses
 ---@param dir string directory of the notebook
----@return string? path
-local function image_path(target, dir)
+---@param allow_remote boolean
+---@return string? path file or URL
+---@return boolean? remote
+local function image_path(target, dir, allow_remote)
   target = vim.trim(target)
   local path = target:match("^<([^>]*)>")
   if not path then
     path = target:gsub('%s+"[^"]*"$', ""):gsub("%s+'[^']*'$", "")
+  end
+  if path:find("^[Hh][Tt][Tt][Pp][Ss]://[^%s%c]+$") then
+    if allow_remote then
+      return path, true
+    end
+    return nil
   end
   path = vim.uri_decode(path)
   if path == "" or path:find("^%a[%w+.-]+:") or path:find("^[/\\][/\\]") then
@@ -135,9 +153,9 @@ local function find_images(text, row, ctx)
   end)
   text = text:gsub("\\!", "  ")
   for target in text:gmatch("!%b[](%b())") do
-    local path = image_path(target:sub(2, -2), ctx.dir)
+    local path, remote = image_path(target:sub(2, -2), ctx.dir, ctx.remote)
     if path and #ctx.images < MAX_IMAGES then
-      ctx.images[#ctx.images + 1] = { row = row, path = path }
+      ctx.images[#ctx.images + 1] = { row = row, path = path, remote = remote }
     end
   end
 end
@@ -208,7 +226,7 @@ function M.decorate(st)
       })
     end
     if cell.type ~= "code" then
-      local ctx = { images = {}, dir = vim.fs.dirname(st.path) }
+      local ctx = { images = {}, dir = vim.fs.dirname(st.path), remote = M.remote_images(st) }
       for row = cell.start + 1, cell.stop do
         markdown_line(buf, row, st.lines[row + 1], ctx, cell.type == "markdown")
       end
@@ -630,14 +648,22 @@ end
 ---@return table[] virt_lines for the last line of the cell, which has the
 --- padding below it too: the order of two marks on one line is not defined
 ---@return string key changes when these lines do
-local function previews(buf, cell, width)
+local function previews(st, cell, width)
+  local buf = st.buf
   local state = cell.state
   local rows, used = {}, {}
   if cell.images and #cell.images > 0 and image.supported() then
     for _, link in ipairs(cell.images) do
       -- Also if it cannot be shown, so that it is not converted every time.
       used[link.path] = true
-      local img = image.file(state, link.path, width)
+      local img
+      if link.remote then
+        img = image.remote(state, link.path, width, function()
+          require("nbx.notebook").refresh(st, 20)
+        end)
+      else
+        img = image.file(state, link.path, width)
+      end
       if img then
         local last = rows[#rows]
         if not last or last.row ~= link.row then
@@ -690,7 +716,7 @@ function M.outputs(st)
     local state = cell.state
     seen[state] = true
     local rebuilt = false
-    local tail, tail_key = previews(buf, cell, width)
+    local tail, tail_key = previews(st, cell, width)
     if
       state.dirty
       or not state.virt

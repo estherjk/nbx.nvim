@@ -108,6 +108,115 @@ describe("images in markdown cells", function()
     assert.same({}, shown())
   end)
 
+  describe("on the web", function()
+    local system = vim.system
+    local URL, fetched, reply
+    local count = 0
+
+    before_each(function()
+      config.setup({ images = { enabled = true, remote = true } })
+      -- A new address each time: images stay in memory until garbage collection.
+      count = count + 1
+      URL = ("https://example.com/a%%20b.png?x=%d&y=(2)"):format(count)
+      fetched, reply = {}, { code = 0, body = vim.base64.decode(PNG) }
+      vim.system = function(cmd, opts, on_exit)
+        if cmd[1] ~= "curl" then
+          return system(cmd, opts, on_exit)
+        end
+        fetched[#fetched + 1] = cmd[#cmd]
+        local process = { kill = function() end }
+        vim.schedule(function()
+          opts.stdout(nil, reply.body)
+          opts.stdout(nil, nil)
+          on_exit({ code = reply.code })
+        end)
+        return process
+      end
+    end)
+
+    after_each(function()
+      vim.system = system
+    end)
+
+    local function wait_for(rows)
+      vim.wait(3000, function()
+        return vim.deep_equal(rows, shown())
+      end, 10)
+      assert.same(rows, shown())
+    end
+
+    it("downloads an image once, for every link to it", function()
+      open({ "![a](" .. URL .. ")", "text", "![a](<" .. URL .. '> "title")' })
+      assert.same({}, shown())
+      wait_for({ [1] = 1, [3] = 1 })
+      nb.sync(st)
+      assert.same({ URL }, fetched)
+    end)
+
+    it("fetches nothing unless allowed, and only over https", function()
+      open({ "![a](http://example.com/a.png) ![a](ftp://example.com/a.png) ![a](//example.com/a.png)" })
+      vim.wait(700)
+      config.options.images.remote = false
+      vim.api.nvim_buf_set_lines(0, 1, 2, false, { "# ![a](" .. URL .. ")" })
+      nb.sync(st)
+      vim.wait(700)
+      assert.same({}, fetched)
+      assert.same({}, shown())
+    end)
+
+    it("can be toggled for one notebook", function()
+      config.options.images.remote = false
+      open({ "![a](" .. URL .. ")" })
+      vim.wait(700)
+      assert.same({}, fetched)
+      assert.matches("^ok:", require("nbx.remote").call("toggle_remote_images"))
+      wait_for({ [1] = 1 })
+      assert.same({ URL }, fetched)
+      assert.is_false(config.options.images.remote)
+      require("nbx").run("toggle_remote_images")
+      assert.same({}, shown())
+    end)
+
+    it("does not fetch an address that is still being typed", function()
+      open({ "![a](https://example.co)" })
+      vim.api.nvim_buf_set_lines(0, 1, 2, false, { "# ![a](" .. URL .. ")" })
+      nb.sync(st)
+      wait_for({ [1] = 1 })
+      assert.same({ URL }, fetched)
+    end)
+
+    it("tries a failed download again only on redraw", function()
+      reply = { code = 22, body = nil }
+      open({ "![a](" .. URL .. ")" })
+      vim.wait(700)
+      nb.sync(st)
+      vim.wait(700)
+      assert.same({ URL }, fetched)
+      assert.same({}, shown())
+      reply = { code = 0, body = vim.base64.decode(PNG) }
+      nb.redraw(st)
+      wait_for({ [1] = 1 })
+      assert.same({ URL, URL }, fetched)
+    end)
+
+    it("refuses content that is not a supported image", function()
+      reply.body = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
+      open({ "![a](" .. URL .. ")" })
+      vim.wait(700)
+      nb.sync(st)
+      assert.same({ URL }, fetched)
+      assert.same({}, shown())
+    end)
+
+    it("stops a download that is too large", function()
+      reply.body = vim.base64.decode(PNG) .. ("x"):rep(20 * 1024 * 1024)
+      open({ "![a](" .. URL .. ")" })
+      vim.wait(1000)
+      assert.same({ URL }, fetched)
+      assert.same({}, shown())
+    end)
+  end)
+
   it("does nothing where images are not supported", function()
     config.setup({ images = { enabled = false } })
     open({ "![a](a.png)" })
