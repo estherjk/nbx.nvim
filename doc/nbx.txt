@@ -100,8 +100,8 @@ Calling setup is optional. Defaults: >lua
     },
     images = {
       enabled = "auto",   -- true, false or "auto"
-      max_width = 80,     -- columns
-      max_height = 24,    -- rows
+      max_width = 120,    -- columns
+      max_height = 50,    -- rows
     },
     math = {
       enabled = true,     -- false shows LaTeX source
@@ -138,6 +138,17 @@ Kernels are managed by a small Python process, python/nbx_kernel.py, started
 with `uv run --script` (or `python3`, which then needs `jupyter_client`).
 Its log, including anything the kernel prints outside the notebook, is under
 `stdpath("log")/nbx/` and opens with `:Nbx log`.
+
+==============================================================================
+IMAGES IN MARKDOWN                                                *nbx-images*
+
+Where inline images work, `![alt](path)` in a markdown cell shows the image
+below that line, within `images.max_width` and `images.max_height`. Paths are
+relative to the notebook; write `%20` or `<my file.png>` for spaces.
+
+Only local PNG, JPEG, GIF and WebP files up to 20 MB are shown (all but PNG need
+ImageMagick). Web addresses are never fetched. A file that changed on disk is
+picked up at the next edit or `:Nbx redraw`.
 
 ==============================================================================
 MATH                                                                *nbx-math*

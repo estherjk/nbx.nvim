@@ -17,7 +17,8 @@ https://github.com/user-attachments/assets/08108fea-8a8f-4cb5-bedd-4b908be2b226
   Jupyter writes it, so a notebook you did not change produces no git diff.
 - **One Python buffer.** Your language server, completion, treesitter and
   motions work across cells. Markdown cells are stored as comments with the
-  `# ` hidden and markdown styling applied.
+  `# ` hidden and markdown styling applied. Linked local images are shown below
+  their line.
 - **Output under each cell**: streamed stdout/stderr, results, coloured
   tracebacks, progress bars, `input()` prompts, and inline images in terminals
   that speak the kitty graphics protocol (Rex, Ghostty, kitty).
@@ -35,8 +36,7 @@ Scope: Python kernels, local only. No ipywidgets, no remote Jupyter servers.
 - Neovim 0.10+ (0.11+ recommended)
 - [uv](https://docs.astral.sh/uv/) (recommended), or Python 3.9+ with
   `jupyter_client` installed
-- Optional: ImageMagick for JPEG, GIF and SVG outputs and typeset math (PNG
-  needs nothing)
+- Optional: ImageMagick for typeset math and for images other than PNG
 
 Run `:checkhealth nbx` to see what was found.
 
@@ -114,6 +114,13 @@ Long output is folded after `max_lines`. `<localleader>e` expands it in place
 (up to 5000 lines); scroll through it with `<C-e>` / `<C-y>` or `<C-d>` / `<C-u>`.
 Neovim cannot scroll past the last line of a buffer, so to read tall output of
 the last cell, add a cell below it or use `<localleader>o`.
+
+### Images in markdown
+
+Where inline images work, `![alt](path)` in a markdown cell shows the image below
+that line. Paths are relative to the notebook. Only local PNG, JPEG, GIF and WebP
+files up to 20 MB are shown; web addresses are never fetched. A file that changed
+on disk is picked up at the next edit or `:Nbx redraw`.
 
 ### Kernels
 
@@ -201,8 +208,8 @@ require("nbx").setup({
   },
   images = {
     enabled = "auto",  -- true / false / "auto"
-    max_width = 80,    -- columns
-    max_height = 24,   -- rows
+    max_width = 120,   -- columns
+    max_height = 50,   -- rows
   },
   math = {
     enabled = true,    -- false shows LaTeX source

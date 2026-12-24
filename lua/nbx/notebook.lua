@@ -50,6 +50,7 @@ local function attach(st, row, state)
 end
 
 local function free_images(state)
+  image.free(state) -- linked in markdown
   for _, output in ipairs(state.outputs or {}) do
     image.free(output)
   end

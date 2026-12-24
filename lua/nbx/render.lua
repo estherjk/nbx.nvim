@@ -100,6 +100,45 @@ local INLINE = {
   { "()%[[^%]]+%]%([^)]+%)()", "NbxMdLink" },
 }
 
+--- The local file an image link points to. Notebooks are not trusted, so
+--- nothing that could reach the network is accepted.
+---@param target string what is between the parentheses
+---@param dir string directory of the notebook
+---@return string? path
+local function image_path(target, dir)
+  target = vim.trim(target)
+  local path = target:match("^<([^>]*)>")
+  if not path then
+    path = target:gsub('%s+"[^"]*"$', ""):gsub("%s+'[^']*'$", "")
+  end
+  path = vim.uri_decode(path)
+  if path == "" or path:find("^%a[%w+.-]+:") or path:find("^[/\\][/\\]") then
+    return nil
+  end
+  if not path:find("^/") and not path:find("^%a:[/\\]") then
+    path = dir .. "/" .. path
+  end
+  return vim.fs.normalize(path, { expand_env = false })
+end
+
+--- Collect the image links of a line of markdown.
+local function find_images(text, row, ctx)
+  if not text:find("![", 1, true) then
+    return
+  end
+  -- Blank out code spans and escapes.
+  text = text:gsub("(`+)(.-)%1", function(ticks, code)
+    return (" "):rep(2 * #ticks + #code)
+  end)
+  text = text:gsub("\\!", "  ")
+  for target in text:gmatch("!%b[](%b())") do
+    local path = image_path(target:sub(2, -2), ctx.dir)
+    if path then
+      ctx.images[#ctx.images + 1] = { row = row, path = path }
+    end
+  end
+end
+
 local function markdown_line(buf, row, line, ctx, styled)
   local prefix = (line:sub(1, 2) == "# " and 2) or (line == "#" and 1) or 0
   if prefix > 0 then
@@ -124,6 +163,7 @@ local function markdown_line(buf, row, line, ctx, styled)
     hl(1, #text + 1, "NbxMdFence")
     return
   end
+  find_images(text, row, ctx)
   local hashes = text:match("^(#+)%s")
   if hashes and #hashes <= 6 then
     hl(1, #text + 1, "NbxMdH" .. #hashes)
@@ -151,7 +191,7 @@ local function markdown_line(buf, row, line, ctx, styled)
   end
 end
 
---- Redraw cell borders and markdown styling.
+--- Redraw cell borders and markdown styling, and note the images to show.
 function M.decorate(st)
   local buf = st.buf
   api.nvim_buf_clear_namespace(buf, M.ns_ui, 0, -1)
@@ -165,10 +205,11 @@ function M.decorate(st)
       })
     end
     if cell.type ~= "code" then
-      local ctx = {}
+      local ctx = { images = {}, dir = vim.fs.dirname(st.path) }
       for row = cell.start + 1, cell.stop do
         markdown_line(buf, row, st.lines[row + 1], ctx, cell.type == "markdown")
       end
+      cell.images = ctx.images
     end
   end
 end
@@ -576,9 +617,67 @@ local function drop(buf, state)
     pcall(api.nvim_buf_del_extmark, buf, M.ns_out, state.out_mark)
     state.out_mark = nil
   end
+  for _, m in ipairs(state.image_marks or {}) do
+    pcall(api.nvim_buf_del_extmark, buf, M.ns_out, m.id)
+  end
+  state.image_marks = nil
 end
 
---- Place the outputs and padding of every cell under its last line.
+--- Show the images linked in a markdown cell below their lines.
+---@return table[] virt_lines for the last line of the cell, which has the
+--- padding below it too: the order of two marks on one line is not defined
+---@return string key changes when these lines do
+local function previews(buf, cell, width)
+  local state = cell.state
+  local rows, used = {}, {}
+  if cell.images and #cell.images > 0 and image.supported() then
+    for _, link in ipairs(cell.images) do
+      local img = image.file(state, link.path, width)
+      if img then
+        used[link.path] = true
+        local last = rows[#rows]
+        if not last or last.row ~= link.row then
+          last = { row = link.row, lines = {}, key = "" }
+          rows[#rows + 1] = last
+        end
+        for _, text in ipairs(image.rows(img)) do
+          last.lines[#last.lines + 1] = { { text, img.hl } }
+        end
+        last.key = last.key .. ("%d:%dx%d "):format(img.id, img.cols, img.rows)
+      end
+    end
+  end
+  image.keep(state, used)
+
+  local tail = rows[#rows]
+  if tail and tail.row == cell.stop then
+    rows[#rows] = nil
+  else
+    tail = { lines = {}, key = "" }
+  end
+  local marks = state.image_marks or {}
+  for i, item in ipairs(rows) do
+    local old = marks[i]
+    local pos = old and api.nvim_buf_get_extmark_by_id(buf, M.ns_out, old.id, {})
+    if not pos or pos[1] ~= item.row or old.key ~= item.key then
+      local id = api.nvim_buf_set_extmark(buf, M.ns_out, item.row, 0, {
+        id = old and old.id,
+        virt_lines = item.lines,
+        virt_lines_overflow = has_overflow and "scroll" or nil,
+      })
+      marks[i] = { id = id, key = item.key }
+    end
+  end
+  for i = #marks, #rows + 1, -1 do
+    pcall(api.nvim_buf_del_extmark, buf, M.ns_out, marks[i].id)
+    marks[i] = nil
+  end
+  state.image_marks = marks
+  return tail.lines, tail.key
+end
+
+--- Place the outputs and padding of every cell under its last line, and the
+--- images of markdown cells under their links.
 function M.outputs(st)
   local buf = st.buf
   local width = text_width(buf)
@@ -587,14 +686,22 @@ function M.outputs(st)
     local state = cell.state
     seen[state] = true
     local rebuilt = false
-    if state.dirty or not state.virt or state.virt_width ~= width or state.virt_type ~= cell.type then
+    local tail, tail_key = previews(buf, cell, width)
+    if
+      state.dirty
+      or not state.virt
+      or state.virt_width ~= width
+      or state.virt_type ~= cell.type
+      or state.virt_images ~= tail_key
+    then
       local lines = cell.type == "code"
           and M.build(state, width - vim.fn.strwidth(PAD[1]), function()
             state.dirty = true
             require("nbx.notebook").refresh(st, 20)
           end)
         or {}
-      state.virt = pad(lines)
+      state.virt = vim.list_extend(tail, pad(lines))
+      state.virt_images = tail_key
       state.virt_width = width
       state.virt_type = cell.type
       state.dirty = false
@@ -617,6 +724,8 @@ function M.outputs(st)
   for _, state in pairs(st.cells) do
     if not seen[state] then
       drop(buf, state)
+      -- Read again if undo brings the cell back.
+      image.free(state)
     end
   end
   if st.head and not seen[st.head] then

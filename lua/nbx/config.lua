@@ -26,8 +26,8 @@ M.defaults = {
     -- "auto" enables inline images in terminals known to speak the kitty
     -- graphics protocol with unicode placeholders (Rex, Ghostty, kitty).
     enabled = "auto",
-    max_width = 80, -- columns
-    max_height = 24, -- rows
+    max_width = 120, -- columns
+    max_height = 50, -- rows
   },
   -- LaTeX math in Markdown and LaTeX outputs.
   math = {

@@ -26,6 +26,10 @@ local next_id = 0x6e0000 + (vim.uv.os_getpid() % 0x4000) * 4
 local free_ids = {}
 -- owner -> name -> image, or false if it could not be converted
 local cache = setmetatable({}, { __mode = "k" })
+-- owner -> path -> { key, png, width, height }; png is false if unusable
+local files = setmetatable({}, { __mode = "k" })
+-- Larger files are not worth pushing through the terminal.
+local MAX_FILE = 20 * 1024 * 1024
 local cell_size
 
 local function write(data)
@@ -106,14 +110,16 @@ local function to_png(bytes, ext)
   if not magick then
     return nil
   end
-  local src = vim.fn.tempname() .. "." .. ext
+  -- "gif[0]" is the first frame of a .gif file.
+  local suffix, frame = ext:match("^(%w+)(.*)$")
+  local src = vim.fn.tempname() .. "." .. suffix
   local f = io.open(src, "wb")
   if not f then
     return nil
   end
   f:write(bytes)
   f:close()
-  local result = vim.system({ magick, src, "png:-" }, { text = false }):wait(10000)
+  local result = vim.system({ magick, src .. frame, "png:-" }, { text = false }):wait(10000)
   os.remove(src)
   if result.code ~= 0 or not result.stdout or result.stdout == "" then
     return nil
@@ -239,6 +245,67 @@ function M.get(owner, mime, value, max_cols)
   return M.place(owner, mime, png, fit(width, height, max_cols))
 end
 
+--- The type of an image file, by content. Names cannot be trusted, and
+--- ImageMagick would run its SVG or script readers on whatever it recognises.
+local function sniff(bytes)
+  if bytes:sub(1, 8) == "\137PNG\r\n\26\n" then
+    return "png"
+  elseif bytes:sub(1, 3) == "\255\216\255" then
+    return "jpg"
+  elseif bytes:find("^GIF8[79]a") then
+    return "gif[0]"
+  elseif bytes:sub(1, 4) == "RIFF" and bytes:sub(9, 12) == "WEBP" then
+    return "webp"
+  end
+end
+
+local function read_image(path, size)
+  -- Checked before opening: reading a pipe or device could block.
+  if size > MAX_FILE then
+    return nil
+  end
+  local f = io.open(path, "rb")
+  if not f then
+    return nil
+  end
+  local bytes = f:read("*a")
+  f:close()
+  local ext = bytes and sniff(bytes)
+  if ext == "png" then
+    return vim.base64.encode(bytes)
+  end
+  return ext and to_png(bytes, ext)
+end
+
+--- Place an image file. It is read again only when it changes on disk.
+---@param owner table
+---@param path string absolute path
+---@param max_cols? integer
+---@return {id: integer, cols: integer, rows: integer, hl: string}? image nil if it cannot be shown
+function M.file(owner, path, max_cols)
+  local stat = vim.uv.fs_stat(path)
+  if not stat or stat.type ~= "file" then
+    return nil
+  end
+  files[owner] = files[owner] or {}
+  local key = ("%d.%d.%d"):format(stat.mtime.sec, stat.mtime.nsec, stat.size)
+  local entry = files[owner][path]
+  if not entry or entry.key ~= key then
+    entry = { key = key, png = read_image(path, stat.size) or false }
+    if entry.png then
+      entry.width, entry.height = png_size(entry.png)
+      if not entry.width or entry.width == 0 or entry.height == 0 then
+        entry.png = false
+      end
+    end
+    files[owner][path] = entry
+  end
+  if not entry.png then
+    return nil
+  end
+  return M.place(owner, path, entry.png, fit(entry.width, entry.height, max_cols))
+end
+
 --- Shrink a size in cells to what fits. Taller images than fit() allows are
 --- fine here, but the protocol has a hard limit.
 ---@return integer? cols, integer? rows nil if it would become unreadable
@@ -272,6 +339,24 @@ function M.free(owner)
     release(image)
   end
   cache[owner] = nil
+  files[owner] = nil
+end
+
+--- Free the images of an owner that are no longer used.
+---@param owner table
+---@param used table<string|integer, any> keyed by the names to keep
+function M.keep(owner, used)
+  for name, image in pairs(cache[owner] or {}) do
+    if not used[name] then
+      release(image)
+      cache[owner][name] = nil
+    end
+  end
+  for path in pairs(files[owner] or {}) do
+    if not used[path] then
+      files[owner][path] = nil
+    end
+  end
 end
 
 --- Send every live image again, for when the terminal has lost them.
