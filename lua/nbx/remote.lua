@@ -20,6 +20,7 @@ local global = {
   kernel = true,
   log = true,
   redraw = true,
+  toggle_wrap = true,
 }
 
 local function dir()

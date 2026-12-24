@@ -214,9 +214,19 @@ local function stat_key(path)
 end
 
 local function window_options(buf)
+  local st = M.states[buf]
+  -- Set by toggle_wrap; nil follows the configuration.
+  local wrap = st and st.wrap
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     api.nvim_set_option_value("conceallevel", 2, { scope = "local", win = win })
     api.nvim_set_option_value("concealcursor", "nc", { scope = "local", win = win })
+    if wrap == false then
+      api.nvim_set_option_value("wrap", false, { scope = "local", win = win })
+    elseif wrap or config.options.wrap then
+      for _, name in ipairs({ "wrap", "linebreak", "breakindent" }) do
+        api.nvim_set_option_value(name, true, { scope = "local", win = win })
+      end
+    end
   end
 end
 
@@ -1088,6 +1098,22 @@ function M.open_output(st)
   vim.wo.number = false
   vim.wo.relativenumber = false
   vim.wo.signcolumn = "no"
+end
+
+--- Turn soft-wrapping of this notebook's lines on or off, in all its windows.
+function M.toggle_wrap(st)
+  local win = vim.fn.bufwinid(st.buf)
+  if win == -1 then
+    win = vim.fn.win_findbuf(st.buf)[1]
+  end
+  local current = st.wrap
+  if win then
+    current = vim.wo[win].wrap
+  elseif current == nil then
+    current = config.options.wrap
+  end
+  st.wrap = not current
+  window_options(st.buf)
 end
 
 --- Send images to the terminal again and redraw every output.

@@ -87,6 +87,7 @@ Open any `.ipynb` file. A new file name gives you an empty notebook.
 | `<localleader>R` | Restart kernel |
 | `<localleader>k` | Select kernel |
 | `<localleader>l` | Show kernel log |
+| `<localleader>w` | Toggle line wrapping |
 | `]c` / `[c` | Next / previous cell |
 | `ic` / `ac` | Text objects: cell contents / whole cell |
 
@@ -186,6 +187,7 @@ require("nbx").setup({
     timeout = 60,      -- seconds to wait for a kernel to start
     autostart = false, -- start a kernel when a notebook is opened
   },
+  wrap = true,         -- soft-wrap long lines (code too); false leaves 'wrap' alone
   output = {
     max_lines = 30,    -- text lines shown per cell; the rest is one keypress away
     wrap = true,       -- wrap long lines; wrapped rows count towards max_lines

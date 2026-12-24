@@ -49,6 +49,7 @@ M.actions = {
   { "log", "Show Kernel Log", "l" },
   { "shutdown", "Shut Down Kernel" },
   { "redraw", "Redraw Outputs and Images" },
+  { "toggle_wrap", "Toggle Line Wrapping", "w" },
   { "status", "Kernel Status" },
 }
 

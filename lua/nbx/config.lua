@@ -11,6 +11,9 @@ M.defaults = {
     -- Start a kernel as soon as a notebook is opened instead of on first run.
     autostart = false,
   },
+  -- Soft-wrap long lines in notebook windows, between words. Neovim wraps whole
+  -- windows, so this covers code cells too. false leaves 'wrap' as it is.
+  wrap = true,
   output = {
     -- Lines of text shown under a cell before the rest is folded away.
     max_lines = 30,
@@ -61,6 +64,7 @@ M.defaults = {
     restart = "<localleader>R",
     kernel = "<localleader>k",
     log = "<localleader>l",
+    toggle_wrap = "<localleader>w",
     next_cell = "]c",
     prev_cell = "[c",
     inner_cell = { "ic", mode = { "o", "x" } },

@@ -78,6 +78,7 @@ local function action_list()
     { "kernel", "Select kernel", nb.select_kernel },
     { "log", "Show kernel log", nb.show_log },
     { "redraw", "Redraw outputs and images", nb.redraw },
+    { "toggle_wrap", "Toggle line wrapping", nb.toggle_wrap },
     {
       "next_cell",
       "Next cell",

@@ -43,6 +43,7 @@ Actions:
   open_output, clear, clear_all
   interrupt, restart, restart_run_all, shutdown, kernel, log
   next_cell, prev_cell
+  toggle_wrap             soft-wrap this notebook's lines, or stop
   redraw                  send images to the terminal again and redraw
   status
 
@@ -73,6 +74,7 @@ Buffer-local, set for notebook buffers only.
   <localleader>R    restart kernel
   <localleader>k    select kernel
   <localleader>l    show kernel log
+  <localleader>w    toggle line wrapping
   ]c  [c            next / previous cell
   ic  ac            text objects: cell contents / whole cell
 
@@ -87,6 +89,8 @@ Calling setup is optional. Defaults: >lua
       timeout = 60,       -- seconds to wait for a kernel
       autostart = false,  -- start a kernel when a notebook is opened
     },
+    wrap = true,          -- soft-wrap long lines in every cell, code included;
+                          -- false leaves 'wrap' as it is
     output = {
       max_lines = 30,     -- text lines shown under a cell
       wrap = true,        -- wrap long lines (each row counts to max_lines)

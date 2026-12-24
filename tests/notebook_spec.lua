@@ -51,6 +51,41 @@ describe("notebook buffer", function()
     )
   end)
 
+  it("wraps lines in the notebook window only", function()
+    local options = require("nbx.config").options
+    vim.go.wrap = false
+    vim.cmd("enew")
+    vim.wo.wrap = false
+    h.open()
+    local on = { vim.wo.wrap, vim.wo.linebreak, vim.wo.breakindent }
+    vim.cmd("enew")
+    local other = vim.wo.wrap
+    options.wrap = false
+    h.open()
+    local off = vim.wo.wrap
+    options.wrap = true
+    vim.go.wrap = true
+    assert.same({ true, true, true }, on)
+    assert.is_false(other)
+    assert.is_false(off)
+  end)
+
+  it("toggles wrapping and remembers it for the notebook", function()
+    local _, st = h.open()
+    assert.is_true(vim.wo.wrap)
+    assert.matches("^ok:", require("nbx.remote").call("toggle_wrap"))
+    vim.wait(1000, function()
+      return not vim.wo.wrap
+    end)
+    assert.is_false(vim.wo.wrap)
+    vim.cmd("new | buffer " .. st.buf)
+    local shown_again = vim.wo.wrap
+    vim.cmd("close")
+    assert.is_false(shown_again)
+    require("nbx").run("toggle_wrap")
+    assert.is_true(vim.wo.wrap)
+  end)
+
   it("writes back exactly what Jupyter wrote", function()
     local path = h.open()
     vim.bo.modified = true
