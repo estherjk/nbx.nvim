@@ -23,6 +23,8 @@ local diacritic = setmetatable({}, {
 -- Ids are carried in a 24-bit foreground colour. Start high to stay clear of
 -- other plugins that count up from one.
 local next_id = 0x6e0000 + (vim.uv.os_getpid() % 0x4000) * 4
+local free_ids = {}
+-- owner -> name -> image, or false if it could not be converted
 local cache = setmetatable({}, { __mode = "k" })
 local cell_size
 
@@ -166,18 +168,54 @@ function M.pick(data)
   end
 end
 
---- Prepare an image for display and send it to the terminal.
----@param key table table that owns the image; the result is cached on it
+local function release(image)
+  if image then
+    write(("\27_Ga=d,d=I,q=2,i=%d\27\\"):format(image.id))
+    -- Neovim cannot delete highlight groups, so ids are used again.
+    free_ids[#free_ids + 1] = image.id
+  end
+end
+
+--- Send a PNG to the terminal at a given size, unless it is there already.
+---@param owner table table that owns the image, see M.free
+---@param name string|integer tells the images of one owner apart
+---@param png string base64
+---@param cols integer
+---@param rows integer
+---@return {id: integer, cols: integer, rows: integer, hl: string}
+function M.place(owner, name, png, cols, rows)
+  local images = cache[owner] or {}
+  cache[owner] = images
+  local old = images[name]
+  if old and old.png == png and old.cols == cols and old.rows == rows then
+    return old
+  end
+  release(old)
+  local id = table.remove(free_ids, 1)
+  if not id then
+    next_id = next_id + 1
+    id = next_id
+  end
+  local image = { id = id, cols = cols, rows = rows, png = png, hl = "NbxImage" .. id }
+  vim.api.nvim_set_hl(0, image.hl, { fg = image.id, nocombine = true })
+  transmit(image)
+  images[name] = image
+  return image
+end
+
+--- Place an image from a mime bundle; the result is cached on its owner.
+---@param owner table
 ---@param mime string
 ---@param value string|string[]
 ---@param max_cols? integer
 ---@return {id: integer, cols: integer, rows: integer, hl: string}?
-function M.get(key, mime, value, max_cols)
-  local cached = cache[key]
-  if cached ~= nil then
-    return cached or nil
+function M.get(owner, mime, value, max_cols)
+  local images = cache[owner] or {}
+  cache[owner] = images
+  if images[mime] ~= nil then
+    return images[mime] or nil
   end
-  cache[key] = false
+  images[mime] = false
   local text = type(value) == "table" and table.concat(value) or value
   local png
   if mime == "image/png" then
@@ -195,13 +233,18 @@ function M.get(key, mime, value, max_cols)
   if not width or width == 0 or height == 0 then
     return nil
   end
-  local cols, rows = fit(width, height, max_cols)
-  next_id = next_id + 1
-  local image = { id = next_id, cols = cols, rows = rows, png = png, hl = "NbxImage" .. next_id }
-  vim.api.nvim_set_hl(0, image.hl, { fg = image.id, nocombine = true })
-  transmit(image)
-  cache[key] = image
-  return image
+  return M.place(owner, mime, png, fit(width, height, max_cols))
+end
+
+--- Shrink a size in cells to what fits. Taller images than fit() allows are
+--- fine here, but the protocol has a hard limit.
+---@return integer? cols, integer? rows nil if it would become unreadable
+function M.shrink(cols, rows, max_cols)
+  local factor = math.min(1, math.min(max_cols, MAX_CELLS) / cols, MAX_CELLS / rows)
+  if factor < 0.5 then
+    return nil
+  end
+  return math.max(1, math.floor(cols * factor)), math.max(1, math.ceil(rows * factor))
 end
 
 --- Virtual-text chunks, one per row of the image.
@@ -219,22 +262,23 @@ function M.rows(image)
   return rows
 end
 
---- Free the terminal's copy of an image.
----@param key table
-function M.free(key)
-  local image = cache[key]
-  if image then
-    write(("\27_Ga=d,d=I,q=2,i=%d\27\\"):format(image.id))
+--- Free the terminal's copy of every image of an owner.
+---@param owner table
+function M.free(owner)
+  for _, image in pairs(cache[owner] or {}) do
+    release(image)
   end
-  cache[key] = nil
+  cache[owner] = nil
 end
 
 --- Send every live image again, for when the terminal has lost them.
 function M.retransmit()
-  for _, image in pairs(cache) do
-    if image then
-      vim.api.nvim_set_hl(0, image.hl, { fg = image.id, nocombine = true })
-      transmit(image)
+  for _, images in pairs(cache) do
+    for _, image in pairs(images) do
+      if image then
+        vim.api.nvim_set_hl(0, image.hl, { fg = image.id, nocombine = true })
+        transmit(image)
+      end
     end
   end
 end

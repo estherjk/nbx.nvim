@@ -1093,6 +1093,7 @@ end
 --- Send images to the terminal again and redraw every output.
 function M.redraw(st)
   image.reset_cell_size()
+  require("nbx.math").reset()
   image.retransmit()
   for _, state in pairs(st.cells) do
     state.dirty = true

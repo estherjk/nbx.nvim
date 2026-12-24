@@ -343,6 +343,19 @@ describe("rendering", function()
     assert.equals(5, height)
   end)
 
+  it("shows markdown and latex source instead of a placeholder repr", function()
+    local function plain(data)
+      return require("nbx.render").plain({ outputs = { { output_type = "display_data", data = data } } })
+    end
+    local latex = { ["text/latex"] = { "$$\n", "x^2\n", "$$" }, ["text/plain"] = "<IPython.core.display.Latex object>" }
+    assert.equals("$$\nx^2\n$$", plain(latex))
+    local markdown = { ["text/markdown"] = "**hi**", ["text/plain"] = "<IPython.core.display.Markdown object>" }
+    assert.equals("**hi**", plain(markdown))
+    assert.equals("$x$", plain({ ["text/latex"] = "$x$", ["text/plain"] = "<__main__.Foo at 0x10a2b3c40>" }))
+    assert.equals("x**2/2", plain({ ["text/latex"] = "$\\frac{x^{2}}{2}$", ["text/plain"] = "x**2/2" }))
+    assert.equals("<__main__.Foo object>", plain({ ["text/plain"] = "<__main__.Foo object>" }))
+  end)
+
   it("resolves carriage returns and colours", function()
     local ansi = require("nbx.ansi")
     assert.same({ "50%", "100%", "" }, ansi.lines("10%\r50%\n100%\r\n"))

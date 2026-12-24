@@ -207,6 +207,7 @@ function M.init()
       for buf in pairs(nb.states) do
         nb.close(buf)
       end
+      require("nbx.math").stop()
       require("nbx.remote").unregister()
     end,
   })

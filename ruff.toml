@@ -1,5 +1,5 @@
-# Lint config for python/nbx_kernel.py, which declares its own dependencies
-# inline and is run with `uv run --script`.
+# Lint config for the scripts in python/, which declare their own dependencies
+# inline and are run with `uv run --script`.
 line-length = 100
 target-version = "py39"
 

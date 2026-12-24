@@ -26,6 +26,16 @@ M.defaults = {
     max_width = 80, -- columns
     max_height = 24, -- rows
   },
+  -- LaTeX math in Markdown and LaTeX outputs.
+  math = {
+    -- false shows the LaTeX source.
+    enabled = true,
+    -- Size of typeset formulas relative to the text.
+    scale = 1,
+    -- Command that starts the math worker. nil picks `uv run --script` when uv
+    -- is installed and `python3` (which then needs ziamath) otherwise.
+    cmd = nil,
+  },
   -- Buffer-local mappings. Set an entry to false to drop it, or `keys = false`
   -- to define none at all.
   keys = {

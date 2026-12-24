@@ -4,6 +4,8 @@ local ansi = require("nbx.ansi")
 local config = require("nbx.config")
 local image = require("nbx.image")
 local ipynb = require("nbx.ipynb")
+local math_worker = require("nbx.math")
+local rich = require("nbx.rich")
 
 local api = vim.api
 local M = {}
@@ -27,6 +29,7 @@ function M.setup_hl()
   def("NbxOk", { link = "DiagnosticOk" })
   def("NbxError", { link = "DiagnosticError" })
   def("NbxOutput", { link = "Normal" })
+  def("NbxMath", { link = "NbxOutput" })
   def("NbxStderr", { link = "WarningMsg" })
   def("NbxOutputBorder", { link = "NonText" })
   def("NbxOutputMore", { link = "Comment" })
@@ -181,9 +184,25 @@ local function strip_html(html)
   return (text:gsub("\n%s*\n+", "\n"))
 end
 
+--- Whether text is a default repr that says nothing about the content, such as
+--- "<IPython.core.display.Latex object>" or "<__main__.Foo at 0x10a>".
+local function is_placeholder(text)
+  text = vim.trim(text)
+  return text:find("^<[^\n]+ object>$") ~= nil or text:find("^<[^\n]+ at 0x%x+>$") ~= nil
+end
+
+--- Whether a bundle has plain text worth reading.
+local function has_plain(data)
+  return data["text/plain"] ~= nil and not is_placeholder(ipynb.text(data["text/plain"]))
+end
+
 --- The text to show for a mime bundle that has no usable image.
 local function bundle_text(data)
-  for _, mime in ipairs({ "text/plain", "text/markdown", "text/latex" }) do
+  local order = { "text/plain", "text/markdown", "text/latex" }
+  if not has_plain(data) then
+    order = { "text/markdown", "text/latex", "text/plain" }
+  end
+  for _, mime in ipairs(order) do
     if data[mime] ~= nil then
       return ipynb.text(data[mime])
     end
@@ -199,11 +218,42 @@ local function bundle_text(data)
   return #mimes > 0 and ("[" .. table.concat(mimes, ", ") .. "]") or ""
 end
 
+--- The Markdown or LaTeX of a bundle, parsed, if it should be drawn as such.
+--- Otherwise the bundle is shown as text.
+---@param get fun(formula: nbx.Math): nbx.MathResult|false|nil
+---@return nbx.RichBlock[]?
+local function rich_blocks(data, get)
+  local source = data["text/markdown"] or data["text/latex"]
+  if source == nil then
+    return nil
+  end
+  local plain = has_plain(data)
+  if plain and not math_worker.available() then
+    return nil
+  end
+  local blocks, formulas = rich.parse(ipynb.text(source))
+  if plain then
+    -- Plain text beats LaTeX source, so keep it until all the math is there.
+    if #formulas == 0 and data["text/markdown"] == nil then
+      return nil
+    end
+    local ready = true
+    for _, formula in ipairs(formulas) do
+      ready = get(formula) and ready
+    end
+    if not ready then
+      return nil
+    end
+  end
+  return blocks
+end
+
 --- Walk the outputs of a cell, calling back for each block of text or image.
 ---@param state table
 ---@param on_text fun(text: string, hl: string)
----@param on_image fun(output: table, mime: string, data: table): boolean?
-local function each_output(state, on_text, on_image)
+---@param on_image? fun(output: table, mime: string, data: table): boolean?
+---@param on_rich? fun(output: table, data: table): boolean?
+local function each_output(state, on_text, on_image, on_rich)
   for _, output in ipairs(state.outputs or {}) do
     local kind = output.output_type
     if kind == "stream" then
@@ -217,7 +267,10 @@ local function each_output(state, on_text, on_image)
     elseif kind == "display_data" or kind == "execute_result" then
       local data = type(output.data) == "table" and output.data or {}
       local mime = image.pick(data)
-      local shown = mime and on_image(output, mime, data)
+      local shown = mime and on_image and on_image(output, mime, data)
+      if not shown and not mime and on_rich then
+        shown = on_rich(output, data)
+      end
       if not shown then
         local text = bundle_text(data)
         if mime and data["text/plain"] == nil then
@@ -325,13 +378,92 @@ end
 --- Virtual lines for the outputs of one cell.
 ---@param state table cell state
 ---@param max_cols integer cells available to the right of the border
+---@param on_change? fun() called when math that is not ready yet can be drawn
 ---@return table[] virt_lines
-function M.build(state, max_cols)
+function M.build(state, max_cols, on_change)
   local max_lines = config.options.output.max_lines
   local wrapped = config.options.output.wrap
   local lines, shown, hidden = {}, 0, 0
   local estimated = false
   local show_images = image.supported()
+
+  local function hide(rows)
+    hidden = hidden + rows
+    estimated = estimated or rows > 1
+  end
+
+  -- Add one line of text while there is room.
+  local function add_line(chunks)
+    local fitted, rest = { chunks }, 0
+    if wrapped then
+      fitted, rest = wrap(chunks, max_cols, max_lines - shown)
+    end
+    for _, line in ipairs(fitted) do
+      table.insert(line, 1, PAD)
+      lines[#lines + 1] = line
+      shown = shown + 1
+    end
+    hide(rest)
+  end
+
+  local function add_image(img)
+    for _, row in ipairs(image.rows(img)) do
+      lines[#lines + 1] = { PAD, { row, img.hl } }
+    end
+  end
+
+  local function get_math(formula)
+    return math_worker.get(formula, state, on_change or function() end)
+  end
+
+  -- A formula on lines of its own: typeset, else in Unicode, else as source.
+  -- An image counts as one line, and is never cut.
+  local function add_math(output, index, formula)
+    local result = get_math(formula)
+    if result and result.png and show_images then
+      local cols, rows = image.shrink(result.cols, result.rows, max_cols)
+      if cols then
+        if shown < max_lines then
+          add_image(image.place(output, index, result.png, cols, rows))
+          shown = shown + 1
+        else
+          hide(1)
+        end
+        return
+      end
+    end
+    local text = result and result.text or formula.source
+    for _, row in ipairs(vim.split(text, "\n", { plain = true })) do
+      if shown < max_lines then
+        add_line({ { row, "NbxMath" } })
+      else
+        hide(1)
+      end
+    end
+  end
+
+  local function add_spans(spans)
+    local chunks = {}
+    for _, span in ipairs(spans) do
+      local text, hl = span.text, { "NbxOutput" }
+      if span.math then
+        local result = get_math(span.math)
+        text = result and result.text or span.math.source:gsub("%s*\n%s*", " ")
+        hl = { "NbxMath" }
+      end
+      chunks[#chunks + 1] = { text, vim.list_extend(hl, span.hl) }
+    end
+    if #chunks == 0 then
+      chunks[1] = { "", "NbxOutput" }
+    end
+    if shown < max_lines then
+      return add_line(chunks)
+    end
+    local text = table.concat(vim.tbl_map(function(chunk)
+      return chunk[1]
+    end, chunks))
+    hide(wrapped and estimate_rows(text, max_cols) or 1)
+  end
 
   each_output(state, function(text, hl)
     local parser = ansi.new(hl)
@@ -340,36 +472,28 @@ function M.build(state, max_cols)
       rows[#rows] = nil
     end
     for _, row in ipairs(rows) do
-      local rest = 0
       if shown < max_lines then
-        local chunks = parser:feed((row:gsub("%z", ""):gsub("\t", "    ")))
-        local fitted = { chunks }
-        if wrapped then
-          fitted, rest = wrap(chunks, max_cols, max_lines - shown)
-        end
-        for _, line in ipairs(fitted) do
-          table.insert(line, 1, PAD)
-          lines[#lines + 1] = line
-          shown = shown + 1
-        end
+        add_line(parser:feed((row:gsub("%z", ""):gsub("\t", "    "))))
       else
-        rest = wrapped and #row > max_cols and estimate_rows(ansi.strip(row), max_cols) or 1
+        hide(wrapped and #row > max_cols and estimate_rows(ansi.strip(row), max_cols) or 1)
       end
-      hidden = hidden + rest
-      estimated = estimated or rest > 1
     end
   end, function(output, mime, data)
-    if not show_images then
-      return false
+    local img = show_images and image.get(output, mime, data[mime], max_cols)
+    if img then
+      add_image(img)
     end
-    local img = image.get(output, mime, data[mime], max_cols)
-    if not img then
-      return false
+    return img ~= nil and img ~= false
+  end, function(output, data)
+    local blocks = rich_blocks(data, get_math)
+    for index, block in ipairs(blocks or {}) do
+      if block.math then
+        add_math(output, index, block.math)
+      else
+        add_spans(block.spans)
+      end
     end
-    for _, row in ipairs(image.rows(img)) do
-      lines[#lines + 1] = { PAD, { row, img.hl } }
-    end
-    return true
+    return blocks ~= nil
   end)
 
   if hidden > 0 then
@@ -399,8 +523,6 @@ function M.plain(state)
       rows[#rows] = nil
     end
     parts[#parts + 1] = table.concat(rows, "\n")
-  end, function()
-    return false
   end)
   return table.concat(parts, "\n")
 end
@@ -447,7 +569,12 @@ function M.outputs(st)
     seen[state] = true
     local rebuilt = false
     if state.dirty or not state.virt or state.virt_width ~= width or state.virt_type ~= cell.type then
-      local lines = cell.type == "code" and M.build(state, width - vim.fn.strwidth(PAD[1])) or {}
+      local lines = cell.type == "code"
+          and M.build(state, width - vim.fn.strwidth(PAD[1]), function()
+            state.dirty = true
+            require("nbx.notebook").refresh(st, 20)
+          end)
+        or {}
       state.virt = pad(lines)
       state.virt_width = width
       state.virt_type = cell.type

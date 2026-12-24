@@ -21,6 +21,8 @@ https://github.com/user-attachments/assets/08108fea-8a8f-4cb5-bedd-4b908be2b226
 - **Output under each cell**: streamed stdout/stderr, results, coloured
   tracebacks, progress bars, `input()` prompts, and inline images in terminals
   that speak the kitty graphics protocol (Rex, Ghostty, kitty).
+- **Math and Markdown in outputs.** `display(Latex(...))`, `Markdown(...)` and
+  SymPy results are typeset, with no TeX installation.
 - **Kernels without setup.** Uses the project's `.venv` or uv project, offers
   to install `ipykernel` if it is missing, and can fall back to a temporary
   environment through `uv`. Installed kernelspecs work too.
@@ -33,7 +35,8 @@ Scope: Python kernels, local only. No ipywidgets, no remote Jupyter servers.
 - Neovim 0.10+ (0.11+ recommended)
 - [uv](https://docs.astral.sh/uv/) (recommended), or Python 3.9+ with
   `jupyter_client` installed
-- Optional: ImageMagick for JPEG, GIF and SVG outputs (PNG needs nothing)
+- Optional: ImageMagick for JPEG, GIF and SVG outputs and typeset math (PNG
+  needs nothing)
 
 Run `:checkhealth nbx` to see what was found.
 
@@ -122,6 +125,21 @@ The first time you run a cell, nbx picks, in order:
 The kernel's working directory is the notebook's directory. The kernel stops
 when the buffer is closed or Neovim exits.
 
+### Math
+
+LaTeX and Markdown outputs may mix prose, Markdown and math written as
+`\(…\)`, `\[…\]`, `$…$`, `$$…$$` or `\begin{align}…\end{align}` and the like.
+
+- Math on lines of its own is typeset as an image where inline images work, and
+  written in Unicode elsewhere. It counts as one line towards `max_lines`.
+- Math within a line is written in Unicode: `a² + b²`, `(a + b)/c`.
+- What cannot be converted stays LaTeX source. `:Nbx redraw` tries again.
+
+`<localleader>o` shows the source. Formulas are converted by
+[ziamath](https://ziamath.readthedocs.io), which covers common math but not
+every LaTeX package. uv downloads it the first time a formula is shown; without
+uv, run `python3 -m pip install ziamath`.
+
 ## Rex
 
 Add to `~/.config/rex/init.lua`, then run `rex config reload`:
@@ -178,6 +196,11 @@ require("nbx").setup({
     max_width = 80,    -- columns
     max_height = 24,   -- rows
   },
+  math = {
+    enabled = true,    -- false shows LaTeX source
+    scale = 1,         -- size of typeset math relative to the text
+    cmd = nil,         -- e.g. { "python3", "/path/to/nbx_math.py" }
+  },
   keys = {
     run_and_next = { "<S-CR>", mode = { "n", "i" } },
     run = { "<C-CR>", mode = { "n", "i" } },
@@ -189,7 +212,7 @@ require("nbx").setup({
 ```
 
 Highlight groups start with `Nbx` (`NbxCellBorder`, `NbxCellLabel`,
-`NbxOutput`, `NbxStderr`, `NbxMarkdown`, `NbxMdH1`, …) and link to standard
+`NbxOutput`, `NbxStderr`, `NbxMath`, `NbxMarkdown`, `NbxMdH1`, …) and link to standard
 groups by default.
 
 ## Good to know
@@ -213,8 +236,8 @@ make lint     # stylua + ruff
 ```
 
 Layout: `lua/nbx/` is the plugin, `python/nbx_kernel.py` is the kernel sidecar
-(JSON lines over stdio, run through `uv run --script`), `rex/nbx.lua` defines
-the Rex actions and `bin/nbx` is the CLI they call.
+(JSON lines over stdio, run through `uv run --script`), `python/nbx_math.py`
+converts math the same way, `rex/nbx.lua` defines the Rex actions and `bin/nbx` is the CLI they call.
 
 ## License
 

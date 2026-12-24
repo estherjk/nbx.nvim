@@ -59,9 +59,30 @@ function M.check()
     )
   end
   if vim.fn.executable("magick") == 1 or vim.fn.executable("convert") == 1 then
-    health.ok("ImageMagick found (JPEG, GIF and SVG outputs)")
+    health.ok("ImageMagick found (JPEG, GIF and SVG outputs, typeset math)")
   else
-    health.info("ImageMagick not found: only PNG outputs are shown inline")
+    health.info("ImageMagick not found: only PNG outputs are shown inline, and math as text")
+  end
+
+  local math_worker = require("nbx.math")
+  local options = require("nbx.config").options.math
+  if not options.enabled then
+    health.info("math is off (math.enabled = false): LaTeX is shown as source")
+  else
+    -- An empty stdin makes the worker load its packages and exit.
+    local math_cmd = math_worker.cmd()
+    local ok, result = pcall(function()
+      return vim.system(math_cmd, { stdin = "", text = true }):wait(60000)
+    end)
+    if ok and result.code == 0 then
+      health.ok("math worker: " .. table.concat(math_cmd, " "))
+    else
+      health.warn("the math worker does not run, so LaTeX is shown as source", {
+        "Install uv (https://docs.astral.sh/uv/) and nbx will manage it for you,",
+        "or run: " .. math_cmd[1] .. " -m pip install ziamath",
+        ok and result.stderr or tostring(result),
+      })
+    end
   end
 
   if vim.env.REX_BLOCK then
