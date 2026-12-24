@@ -20,7 +20,7 @@ local worker ---@type nbx.Rpc?
 local broken = false
 -- key -> result, false if it cannot be shown, or {waiting = {owner -> callback}}
 local cache = {}
-local cached = 0
+local done = {} -- keys of finished entries, oldest first
 
 ---@return string[]
 function M.cmd()
@@ -52,6 +52,10 @@ local function start()
   local this
   this = rpc.new({
     name = "math worker",
+    -- Older versions of uv (0.8, say) read settings, such as the package index,
+    -- from the working directory. The worker starts when a
+    -- notebook is opened, so a project must not get to say what it installs.
+    cwd = rpc.script_dir(),
     log = log,
     on_exit = function(code)
       if worker == this then
@@ -104,12 +108,8 @@ function M.get(formula, owner, on_ready)
     if not start() then
       return false
     end
-    if cached >= MAX_CACHE then
-      cache, cached = {}, 0
-    end
     entry = { waiting = {} }
     cache[key] = entry
-    cached = cached + 1
     worker:request("render", params, function(err, result)
       if err then
         log(("[nbx] %s: %s\n"):format(err, formula.tex:sub(1, 200)))
@@ -118,6 +118,10 @@ function M.get(formula, owner, on_ready)
         cache[key] = not err and vim.tbl_map(function(v)
           return v ~= vim.NIL and v or nil
         end, result) or false
+        done[#done + 1] = key
+        if #done > MAX_CACHE then
+          cache[table.remove(done, 1)] = nil
+        end
       end
       for _, callback in pairs(entry.waiting) do
         callback()
@@ -134,7 +138,7 @@ end
 --- Forget all results and try the worker again if it had failed.
 function M.reset()
   broken = false
-  cache, cached = {}, 0
+  cache, done = {}, {}
 end
 
 function M.stop()

@@ -128,6 +128,36 @@ describe("math output", function()
     assert.same({ "Y" }, texts(render.build(display({ ["text/latex"] = "$$y$$" }), 20)))
   end)
 
+  it("does not convert what is not shown", function()
+    config.setup({ images = { enabled = false }, output = { max_lines = 1 } })
+    local asked = {}
+    stub({})
+    worker.get = function(formula)
+      asked[#asked + 1] = formula.tex
+    end
+    render.build(display({ ["text/latex"] = "$a$ b\n$$c$$\n$d$ e" }), 80)
+    assert.same({ "a" }, asked)
+
+    config.setup({ images = { enabled = false } })
+    asked = {}
+    render.build(display({ ["text/latex"] = ("$a$ "):rep(600) }), 80)
+    assert.equals(500, #asked)
+  end)
+
+  it("sends only base64 to the terminal", function()
+    local place, sent = image.place, nil
+    image.place = function(_, _, png)
+      sent = png
+      return {}
+    end
+    local head = vim.base64.encode("\137PNG\r\n\26\n\0\0\0\rIHDR\0\0\0\1\0\0\0\1\8\6\0")
+    image.get({}, "image/png", head .. "\27\\\27]0;title\7", 10)
+    assert.is_nil(sent)
+    image.get({}, "image/png", { head .. "\n", "AAAA\n" }, 10)
+    assert.equals(head .. "AAAA", sent)
+    image.place = place
+  end)
+
   it("replaces and frees the images of an output", function()
     local sent = {}
     local ui_send, write = vim.api.nvim_ui_send, io.stdout.write
@@ -238,8 +268,28 @@ describe("math worker", function()
     assert.are_not.equal(plain, red)
     -- Such colors are dropped, so the formula has the default one.
     assert.equals(plain, png("\\color{/etc/passwd} x"))
+    assert.equals(plain, png("\\color{somefile} x"))
     assert.equals(plain, png("\\textcolor{url(http://127.0.0.1/)}{x}"))
     assert.equals(plain, png("\\style{fill:url(http://127.0.0.1/)}{x}"))
+  end)
+
+  run("does not draw huge images", function()
+    image.supported = function()
+      return true
+    end
+    local result = get({ tex = ("x+"):rep(3000) .. "x", display = true })
+    assert.is_nil(result and result.png)
+  end)
+
+  run("ignores uv settings of the project", function()
+    local dir, cwd = vim.fn.tempname(), vim.fn.getcwd()
+    vim.fn.mkdir(dir, "p")
+    vim.fn.writefile({ "not toml" }, dir .. "/uv.toml")
+    vim.cmd.cd(dir)
+    local ok, result = pcall(text, "a^2")
+    vim.cmd.cd(cwd)
+    assert(ok, result)
+    assert.equals("a²", result)
   end)
 
   run("updates the notebook when the math is ready", function()

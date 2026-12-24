@@ -72,7 +72,7 @@ function M.check()
     -- An empty stdin makes the worker load its packages and exit.
     local math_cmd = math_worker.cmd()
     local ok, result = pcall(function()
-      return vim.system(math_cmd, { stdin = "", text = true }):wait(60000)
+      return vim.system(math_cmd, { stdin = "", text = true, cwd = require("nbx.rpc").script_dir() }):wait(60000)
     end)
     if ok and result.code == 0 then
       health.ok("math worker: " .. table.concat(math_cmd, " "))

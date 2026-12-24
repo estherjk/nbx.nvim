@@ -30,13 +30,18 @@ function M.append(path, text)
   end
 end
 
+--- The directory of the scripts.
+---@return string
+function M.script_dir()
+  return vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h:h") .. "/python"
+end
+
 --- The command that runs one of the scripts in python/. uv also provides the
 --- packages the script declares; python3 needs them installed.
 ---@param script string
 ---@return string[]
 function M.script_cmd(script)
-  local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h:h")
-  local path = root .. "/python/" .. script
+  local path = M.script_dir() .. "/" .. script
   if vim.fn.executable("uv") == 1 then
     return { "uv", "run", "--quiet", "--script", path }
   end

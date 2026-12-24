@@ -219,7 +219,10 @@ function M.get(owner, mime, value, max_cols)
   local text = type(value) == "table" and table.concat(value) or value
   local png
   if mime == "image/png" then
+    -- Notebooks come from anywhere, and this is written to the terminal: a
+    -- stray escape character would end the image and start a command.
     png = text:gsub("%s+", "")
+    png = png:find("^[%w+/]+=*$") and png or nil
   elseif mime == "image/svg+xml" then
     png = to_png(text, "svg")
   else

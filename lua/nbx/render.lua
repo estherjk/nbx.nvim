@@ -175,6 +175,10 @@ end
 
 -- Outputs --------------------------------------------------------------------
 
+-- Formulas converted per cell; the rest stay source. Has to be well below the
+-- size of the cache in math.lua, or a cell could push out its own formulas.
+local MAX_FORMULAS = 500
+
 local PAD = { "│ ", "NbxOutputBorder" }
 
 local function strip_html(html)
@@ -412,23 +416,31 @@ function M.build(state, max_cols, on_change)
     end
   end
 
+  local requested = {}
+  local count = 0
   local function get_math(formula)
+    if not requested[formula] then
+      if count >= MAX_FORMULAS then
+        return false
+      end
+      requested[formula] = true
+      count = count + 1
+    end
     return math_worker.get(formula, state, on_change or function() end)
   end
 
   -- A formula on lines of its own: typeset, else in Unicode, else as source.
   -- An image counts as one line, and is never cut.
   local function add_math(output, index, formula)
+    if shown >= max_lines then
+      return hide(1)
+    end
     local result = get_math(formula)
     if result and result.png and show_images then
       local cols, rows = image.shrink(result.cols, result.rows, max_cols)
       if cols then
-        if shown < max_lines then
-          add_image(image.place(output, index, result.png, cols, rows))
-          shown = shown + 1
-        else
-          hide(1)
-        end
+        add_image(image.place(output, index, result.png, cols, rows))
+        shown = shown + 1
         return
       end
     end
@@ -447,7 +459,7 @@ function M.build(state, max_cols, on_change)
     for _, span in ipairs(spans) do
       local text, hl = span.text, { "NbxOutput" }
       if span.math then
-        local result = get_math(span.math)
+        local result = shown < max_lines and get_math(span.math)
         text = result and result.text or span.math.source:gsub("%s*\n%s*", " ")
         hl = { "NbxMath" }
       end

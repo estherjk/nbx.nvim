@@ -41,6 +41,10 @@ TIMEOUT = 10  # seconds per formula
 # Cells are drawn at least this many pixels high, so images stay sharp when
 # the terminal reports its size in points.
 MIN_CELL_HEIGHT = 40
+# Larger images could not be shown: the terminal takes at most 297 cells either
+# way, and nbx shrinks them to half their size at most.
+MAX_CELLS = 600
+MAX_PIXELS = 25_000_000
 
 
 class Unsupported(Exception):
@@ -48,7 +52,12 @@ class Unsupported(Exception):
 
 
 ENVIRONMENTS = {name.lstrip("\\") for name in MATRICES} | {"aligned", "equation", "equation*"}
-COLOR = re.compile(r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?|[A-Za-z]+")
+# The names that LaTeX's xcolor always has. A fixed list, because ImageMagick
+# may take a word it does not know for a file name.
+COLOR = re.compile(
+    "#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?|none|black|blue|brown|cyan|darkgray|gray|green|lightgray"
+    "|lime|magenta|olive|orange|pink|purple|red|teal|violet|white|yellow"
+)
 ALIASES = {
     **dict.fromkeys(["alignat", "alignat*", "alignedat", "flalign", "flalign*"], "align*"),
     **dict.fromkeys(["gather", "gather*", "gathered", "multline", "multline*"], "matrix"),
@@ -272,7 +281,8 @@ def check(svg: ET.Element) -> None:
         if el.tag not in ("svg", "g", "path", "rect", "line", "polyline"):
             raise Unsupported(f"unexpected <{el.tag}>")
         for name, value in el.attrib.items():
-            if not name.startswith("xmlns") and not re.fullmatch(r"[\w\s#.,+-]*", value):
+            allowed = COLOR if name in ("fill", "stroke") else re.compile(r"[\w\s.,+-]*")
+            if not name.startswith("xmlns") and not allowed.fullmatch(value):
                 raise Unsupported(f"unexpected {name}={value!r}")
 
 
@@ -286,6 +296,8 @@ def to_image(root: ET.Element, color: str, cell: tuple[float, float], scale: flo
     x, y, w, h = (float(v) for v in svg.get("viewBox", "").split())
     cols, rows = max(1, math.ceil(w / width)), max(1, math.ceil(h / height))
     full_w, full_h = cols * width, rows * height
+    if max(cols, rows) > MAX_CELLS or full_w * full_h > MAX_PIXELS:
+        raise Unsupported("too large")
     svg.set("viewBox", f"{x:.3f} {y - (full_h - h) / 2:.3f} {full_w:.3f} {full_h:.3f}")
     svg.set("width", f"{round(full_w)}")
     svg.set("height", f"{round(full_h)}")
