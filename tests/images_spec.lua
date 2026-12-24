@@ -136,6 +136,30 @@ describe("images in markdown cells", function()
     assert(ok, err)
   end)
 
+  it("does not try a bad file again until it changes", function()
+    open({ "![a](a.png)" })
+    assert.same({ [1] = 1 }, shown())
+    put("a.png", "\255\216\255 not a JPEG")
+    local system, runs = vim.system, 0
+    vim.system = function(...)
+      runs = runs + 1
+      return system(...)
+    end
+    local ok, err = pcall(function()
+      nb.sync(st)
+      local first = runs
+      nb.sync(st)
+      assert.equals(first, runs)
+      assert.is_true(first <= 1)
+      assert.same({}, shown())
+      put("a.png")
+      nb.sync(st)
+      assert.same({ [1] = 1 }, shown())
+    end)
+    vim.system = system
+    assert(ok, err)
+  end)
+
   it("follows edits and frees what is gone", function()
     if not vim.api.nvim_ui_send then
       return

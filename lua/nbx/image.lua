@@ -119,7 +119,9 @@ local function to_png(bytes, ext)
   end
   f:write(bytes)
   f:close()
-  local result = vim.system({ magick, src .. frame, "png:-" }, { text = false }):wait(10000)
+  local result = vim
+    .system({ magick, "-limit", "width", "16KP", "-limit", "height", "16KP", src .. frame, "png:-" }, { text = false })
+    :wait(10000)
   os.remove(src)
   if result.code ~= 0 or not result.stdout or result.stdout == "" then
     return nil
@@ -268,13 +270,18 @@ local function read_image(path, size)
   if not f then
     return nil
   end
-  local bytes = f:read("*a")
+  -- The size may be wrong (/proc) or out of date, so limit the read as well.
+  local head = f:read(12) or ""
+  local ext = sniff(head)
+  local bytes = ext and head .. (f:read(MAX_FILE) or "")
   f:close()
-  local ext = bytes and sniff(bytes)
+  if not bytes or #bytes > MAX_FILE then
+    return nil
+  end
   if ext == "png" then
     return vim.base64.encode(bytes)
   end
-  return ext and to_png(bytes, ext)
+  return to_png(bytes, ext)
 end
 
 --- Place an image file. It is read again only when it changes on disk.
@@ -301,6 +308,12 @@ function M.file(owner, path, max_cols)
     files[owner][path] = entry
   end
   if not entry.png then
+    -- It may have been fine before it changed.
+    local images = cache[owner]
+    if images and images[path] then
+      release(images[path])
+      images[path] = nil
+    end
     return nil
   end
   return M.place(owner, path, entry.png, fit(entry.width, entry.height, max_cols))

@@ -121,6 +121,9 @@ local function image_path(target, dir)
   return vim.fs.normalize(path, { expand_env = false })
 end
 
+-- Images shown per markdown cell; each may have to be converted.
+local MAX_IMAGES = 50
+
 --- Collect the image links of a line of markdown.
 local function find_images(text, row, ctx)
   if not text:find("![", 1, true) then
@@ -133,7 +136,7 @@ local function find_images(text, row, ctx)
   text = text:gsub("\\!", "  ")
   for target in text:gmatch("!%b[](%b())") do
     local path = image_path(target:sub(2, -2), ctx.dir)
-    if path then
+    if path and #ctx.images < MAX_IMAGES then
       ctx.images[#ctx.images + 1] = { row = row, path = path }
     end
   end
@@ -632,9 +635,10 @@ local function previews(buf, cell, width)
   local rows, used = {}, {}
   if cell.images and #cell.images > 0 and image.supported() then
     for _, link in ipairs(cell.images) do
+      -- Also if it cannot be shown, so that it is not converted every time.
+      used[link.path] = true
       local img = image.file(state, link.path, width)
       if img then
-        used[link.path] = true
         local last = rows[#rows]
         if not last or last.row ~= link.row then
           last = { row = link.row, lines = {}, key = "" }
