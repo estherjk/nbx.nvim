@@ -1,9 +1,8 @@
 -- Client for the Python sidecar (python/nbx_kernel.py), plus kernel discovery.
 local config = require("nbx.config")
+local rpc = require("nbx.rpc")
 
 local M = {}
-
-M.root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h:h")
 
 local LAUNCH = { "-m", "ipykernel_launcher", "-f", "{connection_file}" }
 
@@ -13,14 +12,7 @@ function M.sidecar_cmd()
   if type(cmd) == "function" then
     cmd = cmd()
   end
-  if cmd then
-    return cmd
-  end
-  local script = M.root .. "/python/nbx_kernel.py"
-  if vim.fn.executable("uv") == 1 then
-    return { "uv", "run", "--quiet", "--script", script }
-  end
-  return { "python3", script }
+  return cmd or rpc.script_cmd("nbx_kernel.py")
 end
 
 -- Discovery ----------------------------------------------------------------
@@ -240,7 +232,7 @@ end
 -- Sidecar process ------------------------------------------------------------
 
 ---@class nbx.Kernel
----@field proc? vim.SystemObj
+---@field rpc nbx.Rpc
 ---@field ready boolean a kernel is up and accepting code
 ---@field starting boolean
 ---@field status string
@@ -252,136 +244,54 @@ Kernel.__index = Kernel
 ---@param opts {name: string, cwd: string, on_event: fun(ev: table), on_exit: fun(code: integer)}
 ---@return nbx.Kernel
 function M.new(opts)
-  local dir = vim.fn.stdpath("log") .. "/nbx"
-  vim.fn.mkdir(dir, "p")
   local self = setmetatable({
     opts = opts,
     ready = false,
     starting = false,
     status = "none",
-    pending = {},
-    seq = 0,
     exec_seq = 0,
-    partial = "",
-    log_path = dir .. "/" .. opts.name:gsub("[^%w%.%-_]", "_") .. ".log",
+    log_path = rpc.log_path(opts.name),
   }, Kernel)
+  self.rpc = rpc.new({
+    name = "kernel sidecar",
+    cwd = opts.cwd,
+    log = function(text)
+      self:log(text)
+    end,
+    on_event = function(msg)
+      if msg.event == "status" and type(msg.state) == "string" then
+        self.status = msg.state
+      end
+      opts.on_event(msg)
+    end,
+    on_exit = function(code)
+      self.ready = false
+      self.starting = false
+      self.status = "dead"
+      opts.on_exit(code)
+    end,
+  })
   return self
 end
 
 function Kernel:log(text)
-  local f = io.open(self.log_path, "a")
-  if f then
-    f:write(text)
-    f:close()
-  end
+  rpc.append(self.log_path, text)
 end
 
 function Kernel:alive()
-  return self.proc ~= nil and not self.exited
+  return self.rpc:alive()
 end
 
+---@return boolean ok, string? err
 function Kernel:spawn()
-  if self:alive() then
-    return true
-  end
-  local cmd = M.sidecar_cmd()
-  self.exited = false
-  self.partial = ""
-  self:log(("\n--- %s  sidecar: %s\n"):format(os.date("%Y-%m-%d %H:%M:%S"), table.concat(cmd, " ")))
-  local ok, proc = pcall(vim.system, cmd, {
-    stdin = true,
-    text = true,
-    cwd = self.opts.cwd,
-    stdout = function(_, data)
-      if data then
-        self:_on_stdout(data)
-      end
-    end,
-    stderr = function(_, data)
-      if data then
-        self:log(data)
-      end
-    end,
-  }, function(result)
-    self.exited = true
-    self.ready = false
-    self.starting = false
-    self.status = "dead"
-    vim.schedule(function()
-      for id, cb in pairs(self.pending) do
-        self.pending[id] = nil
-        cb("the kernel sidecar exited")
-      end
-      self.opts.on_exit(result.code)
-    end)
-  end)
-  if not ok then
-    self.exited = true
-    return false, tostring(proc)
-  end
-  self.proc = proc
-  return true
-end
-
-function Kernel:_on_stdout(data)
-  local text = self.partial .. data
-  local start = 1
-  while true do
-    local nl = text:find("\n", start, true)
-    if not nl then
-      break
-    end
-    local line = text:sub(start, nl - 1)
-    start = nl + 1
-    if line ~= "" then
-      vim.schedule(function()
-        local ok, msg = pcall(vim.json.decode, line)
-        if ok and type(msg) == "table" then
-          self:_dispatch(msg)
-        else
-          self:log("[nbx] unreadable line from sidecar: " .. line:sub(1, 200) .. "\n")
-        end
-      end)
-    end
-  end
-  self.partial = text:sub(start)
-end
-
-function Kernel:_dispatch(msg)
-  if msg.event then
-    if msg.event == "status" and type(msg.state) == "string" then
-      self.status = msg.state
-    end
-    self.opts.on_event(msg)
-    return
-  end
-  local cb = msg.id and self.pending[msg.id]
-  if cb then
-    self.pending[msg.id] = nil
-    local err = msg.error
-    if err == vim.NIL then
-      err = nil
-    end
-    cb(err, msg.result)
-  end
+  return self.rpc:spawn(M.sidecar_cmd())
 end
 
 ---@param method string
 ---@param params? table
 ---@param cb? fun(err?: string, result?: any)
 function Kernel:request(method, params, cb)
-  if not self:alive() then
-    if cb then
-      cb("the kernel sidecar is not running")
-    end
-    return
-  end
-  self.seq = self.seq + 1
-  self.pending[self.seq] = cb or function() end
-  if params == nil or next(params) == nil then
-    params = vim.empty_dict()
-  end
-  self.proc:write(vim.json.encode({ id = self.seq, method = method, params = params }) .. "\n")
+  self.rpc:request(method, params, cb)
 end
 
 --- Start (or replace) the kernel behind this sidecar.
@@ -419,20 +329,7 @@ end
 --- Shut the kernel down and let the sidecar exit.
 function Kernel:stop()
   self.ready = false
-  local proc = self.proc
-  if not proc or self.exited then
-    return
-  end
-  pcall(proc.write, proc, nil) -- closing stdin tells the sidecar to clean up
-  local timer = vim.uv.new_timer()
-  if timer then
-    timer:start(3000, 0, function()
-      timer:close()
-      if not self.exited then
-        pcall(proc.kill, proc, 15)
-      end
-    end)
-  end
+  self.rpc:stop()
 end
 
 return M
