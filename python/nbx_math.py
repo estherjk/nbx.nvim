@@ -48,6 +48,7 @@ class Unsupported(Exception):
 
 
 ENVIRONMENTS = {name.lstrip("\\") for name in MATRICES} | {"aligned", "equation", "equation*"}
+COLOR = re.compile(r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?|[A-Za-z]+")
 ALIASES = {
     **dict.fromkeys(["alignat", "alignat*", "alignedat", "flalign", "flalign*"], "align*"),
     **dict.fromkeys(["gather", "gather*", "gathered", "multline", "multline*"], "matrix"),
@@ -81,6 +82,15 @@ def parse(tex: str, display: bool) -> ET.Element:
         # Commands that latex2mathml does not know come out as their own name.
         if el.tag != "mtext" and re.match(r"\\[A-Za-z]", el.text or ""):
             raise Unsupported(f"unknown command {el.text}")
+        # Formulas may come from anywhere. Their colors end up in the SVG, so
+        # keep only plain ones, and nothing that can hold a path or URL.
+        for name in ("mathcolor", "mathbackground"):
+            if not COLOR.fullmatch(el.get(name, "none")):
+                del el.attrib[name]
+        for name in ("style", "class", "href", "border-color"):
+            el.attrib.pop(name, None)
+        if el.tag == "mstyle" and not el.attrib:
+            el.tag = "mrow"  # ziamath trips over a bare <mstyle>
     return root
 
 
@@ -253,6 +263,19 @@ def to_text(root: ET.Element) -> str | None:
 MAGICK = shutil.which("magick") or shutil.which("convert")
 
 
+NO_DATES = ["-define", "png:exclude-chunks=date,time"]
+
+
+def check(svg: ET.Element) -> None:
+    """Let nothing but shapes, numbers and colors through to ImageMagick."""
+    for el in svg.iter():
+        if el.tag not in ("svg", "g", "path", "rect", "line", "polyline"):
+            raise Unsupported(f"unexpected <{el.tag}>")
+        for name, value in el.attrib.items():
+            if not name.startswith("xmlns") and not re.fullmatch(r"[\w\s#.,+-]*", value):
+                raise Unsupported(f"unexpected {name}={value!r}")
+
+
 def to_image(root: ET.Element, color: str, cell: tuple[float, float], scale: float) -> dict:
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
         raise ValueError(f"bad color {color!r}")
@@ -266,9 +289,11 @@ def to_image(root: ET.Element, color: str, cell: tuple[float, float], scale: flo
     svg.set("viewBox", f"{x:.3f} {y - (full_h - h) / 2:.3f} {full_w:.3f} {full_h:.3f}")
     svg.set("width", f"{round(full_w)}")
     svg.set("height", f"{round(full_h)}")
-    # msvg: is ImageMagick's own renderer, the same one on every machine.
+    check(svg)
+    # msvg: is ImageMagick's own renderer, the same one on every machine. Without
+    # timestamps the same formula always gives the same bytes.
     png = subprocess.run(
-        [MAGICK, "-background", "none", "msvg:-", "png:-"],
+        [MAGICK, "-background", "none", "msvg:-", "-strip", *NO_DATES, "png:-"],
         input=ET.tostring(svg),
         capture_output=True,
         timeout=TIMEOUT,

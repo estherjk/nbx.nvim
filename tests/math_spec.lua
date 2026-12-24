@@ -223,6 +223,25 @@ describe("math worker", function()
     assert.is_true(result.rows >= 2 and result.cols >= 4)
   end)
 
+  run("keeps paths and URLs in formulas away from ImageMagick", function()
+    if vim.fn.executable("magick") ~= 1 and vim.fn.executable("convert") ~= 1 then
+      return
+    end
+    image.supported = function()
+      return true
+    end
+    local function png(tex)
+      return get({ tex = tex, display = true }).png
+    end
+    local plain, red = png("x"), png("\\color{red} x")
+    assert.is_string(plain)
+    assert.are_not.equal(plain, red)
+    -- Such colors are dropped, so the formula has the default one.
+    assert.equals(plain, png("\\color{/etc/passwd} x"))
+    assert.equals(plain, png("\\textcolor{url(http://127.0.0.1/)}{x}"))
+    assert.equals(plain, png("\\style{fill:url(http://127.0.0.1/)}{x}"))
+  end)
+
   run("updates the notebook when the math is ready", function()
     local _, st = h.open()
     local state = st.layout[2].state
