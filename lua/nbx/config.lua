@@ -57,6 +57,7 @@ M.defaults = {
     move_up = "<localleader>K",
     split = "<localleader>s",
     merge = "<localleader>j",
+    toggle_output = "<localleader>e",
     open_output = "<localleader>o",
     clear = "<localleader>c",
     clear_all = "<localleader>C",

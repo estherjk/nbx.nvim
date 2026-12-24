@@ -81,6 +81,7 @@ Open any `.ipynb` file. A new file name gives you an empty notebook.
 | `<localleader>d` | Delete cell |
 | `<localleader>J` / `K` | Move cell down / up |
 | `<localleader>s` / `j` | Split cell at cursor / merge with the cell below |
+| `<localleader>e` | Expand long output in place / fold it again |
 | `<localleader>o` | Open the full output in a split |
 | `<localleader>c` / `C` | Clear output of cell / all cells |
 | `<localleader>i` | Interrupt kernel |
@@ -108,6 +109,11 @@ above keep a cell's outputs attached when moving it.
 
 `:w` saves source and outputs. If the file changes on disk (a `git checkout`,
 say) it is reloaded when the buffer has no unsaved changes.
+
+Long output is folded after `max_lines`. `<localleader>e` expands it in place
+(up to 5000 lines); scroll through it with `<C-e>` / `<C-y>` or `<C-d>` / `<C-u>`.
+Neovim cannot scroll past the last line of a buffer, so to read tall output of
+the last cell, add a cell below it or use `<localleader>o`.
 
 ### Kernels
 
@@ -189,7 +195,7 @@ require("nbx").setup({
   },
   wrap = true,         -- soft-wrap long lines (code too); false leaves 'wrap' alone
   output = {
-    max_lines = 30,    -- text lines shown per cell; the rest is one keypress away
+    max_lines = 30,    -- text lines shown per cell; expand a cell to see the rest
     wrap = true,       -- wrap long lines; wrapped rows count towards max_lines
     padding = 1,       -- blank rows after each cell and above its output
   },

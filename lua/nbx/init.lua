@@ -62,6 +62,7 @@ local function action_list()
     },
     { "split", "Split cell at cursor", nb.split_cell },
     { "merge", "Merge with cell below", nb.merge_cell },
+    { "toggle_output", "Expand or fold cell output", nb.toggle_output },
     { "open_output", "Open full cell output", nb.open_output },
     { "clear", "Clear cell output", nb.clear },
     { "clear_all", "Clear all outputs", nb.clear_all },

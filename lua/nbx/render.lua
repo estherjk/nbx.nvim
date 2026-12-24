@@ -178,6 +178,8 @@ end
 -- Formulas converted per cell; the rest stay source. Has to be well below the
 -- size of the cache in math.lua, or a cell could push out its own formulas.
 local MAX_FORMULAS = 500
+-- Lines of text shown for an expanded cell, which is redrawn as output arrives.
+local MAX_EXPANDED = 5000
 
 local PAD = { "│ ", "NbxOutputBorder" }
 
@@ -386,6 +388,9 @@ end
 ---@return table[] virt_lines
 function M.build(state, max_cols, on_change)
   local max_lines = config.options.output.max_lines
+  if state.expanded then
+    max_lines = math.max(max_lines, MAX_EXPANDED)
+  end
   local wrapped = config.options.output.wrap
   local lines, shown, hidden = {}, 0, 0
   local estimated = false
@@ -508,14 +513,16 @@ function M.build(state, max_cols, on_change)
     return blocks ~= nil
   end)
 
+  state.hidden = hidden
   if hidden > 0 then
     lines[#lines + 1] = {
       PAD,
       {
-        ("… %s%d more line%s (open the full output to see them)"):format(
+        ("… %s%d more line%s (%s the full output to see them)"):format(
           estimated and "about " or "",
           hidden,
-          hidden == 1 and "" or "s"
+          hidden == 1 and "" or "s",
+          state.expanded and "open" or "expand or open"
         ),
         "NbxOutputMore",
       },

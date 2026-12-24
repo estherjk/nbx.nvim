@@ -284,6 +284,31 @@ describe("rendering", function()
     assert.truthy(lines[31][2][1]:find("70 more lines", 1, true))
   end)
 
+  it("expands folded output in place", function()
+    local _, st = h.open()
+    local nb = require("nbx.notebook")
+    local rows = {}
+    for i = 1, 100 do
+      rows[i] = "line " .. i
+    end
+    local state = st.layout[2].state
+    state.outputs = { { output_type = "stream", name = "stdout", text = table.concat(rows, "\n") } }
+    state.dirty = true
+    nb.sync(st)
+    local folded = #state.virt
+    vim.api.nvim_win_set_cursor(0, { st.layout[2].start + 1, 0 })
+    nb.toggle_output(st)
+    assert.equals(folded + 69, #state.virt)
+    assert.equals(0, state.hidden)
+    nb.toggle_output(st)
+    assert.equals(folded, #state.virt)
+    -- Nothing to expand.
+    state.outputs[1].text = "short"
+    state.dirty = true
+    nb.toggle_output(st)
+    assert.falsy(state.expanded)
+  end)
+
   local function stream(text)
     return { outputs = { { output_type = "stream", name = "stdout", text = text } } }
   end

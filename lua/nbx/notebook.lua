@@ -1072,6 +1072,25 @@ function M.select_cell(st, around)
   vim.cmd(("normal! %dGV%dG"):format(first + 1, cell.stop + 1))
 end
 
+--- Show all of the current cell's output in the notebook, or fold it again.
+function M.toggle_output(st)
+  local cell, index = current(st)
+  if not cell or cell.type ~= "code" then
+    return
+  end
+  local state = cell.state
+  if not state.expanded and (state.hidden or 0) == 0 then
+    return notify("This cell has no folded output.")
+  end
+  state.expanded = not state.expanded
+  state.dirty = true
+  M.sync(st)
+  -- Neovim cannot scroll through virtual lines below the last buffer line.
+  if state.expanded and index == #st.layout and #state.virt >= api.nvim_win_get_height(0) then
+    notify("Neovim cannot scroll past the last cell. Add a cell below to reach the rest, or open the full output.")
+  end
+end
+
 --- Show the whole output of the current cell in a split.
 function M.open_output(st)
   local cell = current(st)

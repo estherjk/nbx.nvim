@@ -40,7 +40,7 @@ Actions:
   add_below, add_above, add_markdown
   toggle_type [code|markdown|raw]
   delete, move_up, move_down, split, merge
-  open_output, clear, clear_all
+  toggle_output, open_output, clear, clear_all
   interrupt, restart, restart_run_all, shutdown, kernel, log
   next_cell, prev_cell
   toggle_wrap             soft-wrap this notebook's lines, or stop
@@ -67,6 +67,8 @@ Buffer-local, set for notebook buffers only.
   <localleader>K    move cell up
   <localleader>s    split cell at the cursor
   <localleader>j    merge with the cell below
+  <localleader>e    expand long output in place, or fold it again; output of
+                    the last cell can only be scrolled with a cell below it
   <localleader>o    open the full output in a split
   <localleader>c    clear output of the cell
   <localleader>C    clear all outputs

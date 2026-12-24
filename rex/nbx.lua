@@ -42,6 +42,7 @@ M.actions = {
   { "merge", "Merge with Cell Below", "j" },
   { "next_cell", "Next Cell" },
   { "prev_cell", "Previous Cell" },
+  { "toggle_output", "Expand or Fold Cell Output", "e" },
   { "open_output", "Open Full Cell Output", "o" },
   { "clear", "Clear Cell Output", "c" },
   { "clear_all", "Clear All Outputs", "shift+c" },
