@@ -32,8 +32,13 @@ function M.available()
   return config.options.math.enabled and not broken and vim.fn.executable(M.cmd()[1]) == 1
 end
 
+local log_path
+
 local function log(text)
-  rpc.append(rpc.log_path(LOG), text)
+  -- Worker output arrives in a fast event, where log_path() is not allowed. The
+  -- first entry is written on the main loop, before the worker starts.
+  log_path = log_path or rpc.log_path(LOG)
+  rpc.append(log_path, text)
 end
 
 local function fail(reason)

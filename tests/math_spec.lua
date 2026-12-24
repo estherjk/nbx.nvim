@@ -310,6 +310,20 @@ describe("math worker", function()
     )
   end)
 
+  it("logs what the worker prints", function()
+    local marker = "stderr " .. vim.uv.hrtime()
+    config.setup({
+      images = { enabled = false },
+      math = { cmd = { "sh", "-c", 'echo "$0" >&2; exec cat >/dev/null', marker } },
+    })
+    worker.get({ tex = "x", display = false, source = "x" }, {}, function() end)
+    local path = require("nbx.rpc").log_path("math")
+    assert.is_true(vim.wait(5000, function()
+      -- The command line is logged too, so look for a line of its own.
+      return h.read(path):find("\n" .. marker .. "\n", 1, true) ~= nil
+    end, 20))
+  end)
+
   it("falls back to source when it cannot run", function()
     config.setup({ images = { enabled = false }, math = { cmd = { "false" } } })
     local notify, message = vim.notify, nil
